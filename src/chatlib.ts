@@ -4,6 +4,7 @@
 
 export {
   make_ally,
+  AllyMode,
   ALLY_MODES,
 } from "#bot/ally.js";
 

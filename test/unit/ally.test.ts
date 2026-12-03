@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 
-import { make_ally } from "#bot/ally.js";
+import { make_ally, AllyMode } from "#bot/ally.js";
 import { MockModel } from "#model/mock.js";
 import { ToolRegistry } from "#core/tool.js";
 import type { Tool } from "#core/tool.js";
@@ -136,6 +136,20 @@ describe("Ally.respond (via MockModel)", () => {
     assert.ok(!(mock.calls()[0].opts.system_prompt ?? "").includes("The document being written"));
   });
 
+  it("runs under the mode it is given, and opens with that mode's turn", async () => {
+    const mock = new MockModel({ reply: "Welcome." });
+    const context = document_in_hand();
+    const tool = new UpdateSectionTool(context.template, context.document);
+    const ally = make_ally(
+      mock, ALLY_PROMPTS, new ToolRegistry([tool]), context, AllyMode.DOCUMENT_BUILDER);
+
+    await ally.respond(history_of(), no_project(), null);
+
+    const system = mock.calls()[0].opts.system_prompt ?? "";
+    assert.ok(system.startsWith("You are Ally.\n\nBuild the document.\n\nThe document being written"));
+    assert.deepEqual(mock.calls()[0].memories, [{ role: "user", content: "Begin the document." }]);
+  });
+
   it("speaks first from the prompt's opening turn when given no message", async () => {
     const mock = new MockModel({ reply: "Welcome. What is the study about?" });
     const ally = make_ally(mock, OPENING_PROMPTS);
@@ -168,5 +182,15 @@ describe("make_ally", () => {
   it("refuses prompts that lack the mode Ally starts in", () => {
     const mock = new MockModel({ reply: "ok" });
     assert.throws(() => make_ally(mock, leaf("Ally", "No modes.")), /general/);
+  });
+
+  it("refuses prompts that lack the mode it is given", () => {
+    const mock = new MockModel({ reply: "ok" });
+    const prompts = branch("Ally", "You are Ally.\n\n{mode}", {
+      general: leaf("General", "Be general."),
+    });
+    assert.throws(
+      () => make_ally(mock, prompts, undefined, undefined, AllyMode.DOCUMENT_BUILDER),
+      /document_builder/);
   });
 });

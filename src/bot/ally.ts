@@ -1,7 +1,7 @@
 export {
   make_ally,
+  AllyMode,
   ALLY_MODES,
-  ALLY_DEFAULT_MODE,
 }
 
 import { Chatbot } from "#core/bot.js";
@@ -16,11 +16,14 @@ import { compose_prompt, type PromptNode } from "#prompts/prompt_tree.js";
 
 import { ok_or_throw } from "common";
 
-// The mode Ally is in until asked to be in another.
-const ALLY_DEFAULT_MODE = "general";
+// The ways Ally can be used.
+enum AllyMode {
+  GENERAL = "general",
+  DOCUMENT_BUILDER = "document_builder",
+}
 
 // The modes Ally's prompts must offer.
-const ALLY_MODES: readonly string[] = [ALLY_DEFAULT_MODE];
+const ALLY_MODES: readonly string[] = Object.values(AllyMode);
 
 class Ally {
   private _bot: Chatbot;
@@ -84,11 +87,11 @@ class Ally {
 }
 
 /*
- * Signature: (Model, PromptNode, ToolRegistry?, DocumentContext?) => Ally
+ * Signature: (Model, PromptNode, ToolRegistry?, DocumentContext?, AllyMode?) => Ally
  * Without tools Ally only converses. Given a document, Ally reads it as it
- * stands each turn; writing it is a tool the caller offers alongside. The
- * prompt's opening turn, if it declares one, is what Ally says first when
- * asked to speak first.
+ * stands each turn; writing it is a tool the caller offers alongside. Ally is
+ * general unless given another mode. The mode's opening turn, if its prompt
+ * declares one, is what Ally says first when asked to speak first.
  * Pure
  * Public
  */
@@ -96,8 +99,9 @@ function make_ally(
     model: Model,
     prompts: PromptNode,
     tools?: ToolRegistry,
-    document?: DocumentContext): Ally {
-  const composed = ok_or_throw(compose_prompt(prompts, [ALLY_DEFAULT_MODE]), "Ally");
+    document?: DocumentContext,
+    mode: AllyMode = AllyMode.GENERAL): Ally {
+  const composed = ok_or_throw(compose_prompt(prompts, [mode]), "Ally");
   const bot = new Chatbot({ model, tools });
   return new Ally(
     bot, new ContextAssembler(), composed.context, composed.prompt, document ?? null);
