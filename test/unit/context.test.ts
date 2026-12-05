@@ -392,7 +392,7 @@ function document_of(text: string): DocumentContext {
     title: "Test Protocol",
     sections: [{
       metadata: { id: "aims", title: "Specific aims", required: true },
-      guidance: { model: "The aims." },
+      guidance: { model: "The aims.", user: "What the study will find out." },
     }],
   };
   const written = write_section(template, empty_document(template, [DocumentAuthor.USER]), {

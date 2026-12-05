@@ -16,11 +16,11 @@ const TEMPLATE: DocumentTemplate = {
   sections: [
     {
       metadata: { id: "aims", title: "Specific aims", required: true },
-      guidance: { model: "The aims." },
+      guidance: { model: "The aims.", user: "What the study will find out." },
     },
     {
       metadata: { id: "notes", title: "Reviewer notes", required: false },
-      guidance: { model: "The notes." },
+      guidance: { model: "The notes.", user: "Anything a reviewer should know." },
     },
   ],
 };

@@ -21,7 +21,7 @@ const TEMPLATE: DocumentTemplate = {
   title: "Test Protocol",
   sections: [{
     metadata: { id: "aims", title: "Specific aims", required: true },
-    guidance: { model: "The aims." },
+    guidance: { model: "The aims.", user: "What the study will find out." },
   }],
 };
 

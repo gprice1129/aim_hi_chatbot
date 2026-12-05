@@ -19,11 +19,17 @@ const TEMPLATE: DocumentTemplate = {
   sections: [
     {
       metadata: { id: "aims", title: "Specific aims", required: true },
-      guidance: { model: "Numbered aims, each one sentence." },
+      guidance: {
+        model: "Numbered aims, each one sentence.",
+        user: "What the study will find out.",
+      },
     },
     {
       metadata: { id: "notes", title: "Reviewer notes", required: false },
-      guidance: { model: "Your own flags for the submitter." },
+      guidance: {
+        model: "Your own flags for the submitter.",
+        user: "Anything a reviewer should know.",
+      },
     },
   ],
 };
