@@ -75,6 +75,8 @@ interface ProjectContext {
 interface DocumentContext {
   template: DocumentTemplate;
   document: Document;
+  // The id of the section the user is working on, when they chose one.
+  focus?: string;
 }
 
 // Input to assemble(): the bot's base prompt, the sources to pull from, the
@@ -191,10 +193,10 @@ class ContextAssembler {
       system = `${system}\n\n${_frame_instructions(clamped)}`;
     }
     if (undefined !== input.document) {
-      const { template, document } = input.document;
+      const { template, document, focus } = input.document;
       const clamped = _clamp(
-        render_document(template, document), this._budget.max_document_tokens, "document");
-      system = `${system}\n\n${_frame_document(template, clamped)}`;
+        render_document(template, document, focus), this._budget.max_document_tokens, "document");
+      system = `${system}\n\n${_frame_document(template, clamped, focus)}`;
     }
 
     const budget = this._budget.max_total_context_tokens;
@@ -241,18 +243,34 @@ function _frame_instructions(instructions: string): string {
 }
 
 /*
- * (DocumentTemplate, string) => string
- * Introduce the rendered document so the model knows what it is reading.
+ * (DocumentTemplate, string, string?) => string
+ * Introduce the rendered document so the model knows what it is reading, and
+ * which section the user is working on when they chose one. Throws when that
+ * section is not the template's.
  * Pure
  * Private
  */
-function _frame_document(template: DocumentTemplate, rendered: string): string {
-  return [
+function _frame_document(template: DocumentTemplate, rendered: string, focus?: string): string {
+  const intro = [
     `The document being written in this conversation, "${template.title}", as it stands.`,
     "Each section says where it stands and who last wrote it.",
-    "",
-    rendered,
-  ].join("\n");
+  ];
+  if (undefined !== focus) intro.push(_frame_focus(template, focus));
+  return [...intro, "", rendered].join("\n");
+}
+
+/*
+ * (DocumentTemplate, string) => string
+ * Say which section the user is working on, and how the others are shown.
+ * Throws when the section is not the template's.
+ * Pure
+ * Private
+ */
+function _frame_focus(template: DocumentTemplate, focus: string): string {
+  const section = template.sections.find((candidate) => focus === candidate.metadata.id);
+  assert.ok(section, `document focus '${focus}' is not a section of template '${template.id}'`);
+  return `The user is working on one section, "${section.metadata.title}" (id: ${focus}). `
+    + "It is shown whole. The other sections are an outline, without their text.";
 }
 
 /*

@@ -416,6 +416,28 @@ function with_document(before: string, rendered: string): string {
 }
 
 describe("ContextAssembler.assemble with a document", () => {
+  it("says which section the user is working on, and renders around it", async () => {
+    const ctx = { ...document_of("1. Measure X"), focus: "aims" };
+    const out = await new ContextAssembler().assemble({ system_prompt: "BASE", document: ctx });
+    assert.equal(out.system, [
+      "BASE",
+      "",
+      'The document being written in this conversation, "Test Protocol", as it stands.',
+      "Each section says where it stands and who last wrote it.",
+      'The user is working on one section, "Specific aims" (id: aims). '
+        + "It is shown whole. The other sections are an outline, without their text.",
+      "",
+      render_document(ctx.template, ctx.document, "aims"),
+    ].join("\n"));
+  });
+
+  it("refuses a focus that is not a section of the template", async () => {
+    const ctx = { ...document_of("1. Measure X"), focus: "methods" };
+    await assert.rejects(
+      new ContextAssembler().assemble({ system_prompt: "BASE", document: ctx }),
+      /document focus 'methods' is not a section of template 'irb-test'/);
+  });
+
   it("frames the rendered document and appends it last, after the project instructions", async () => {
     const ctx = document_of("1. Measure X");
     const out = await new ContextAssembler().assemble({

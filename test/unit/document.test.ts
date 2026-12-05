@@ -75,6 +75,24 @@ describe("render_document", () => {
     ].join("\n\n"));
   });
 
+  it("shows the section in focus whole, and the others in outline", () => {
+    assert.equal(render_document(TEMPLATE, written(), "notes"), [
+      "### Specific aims (id: aims, required)\n"
+        + `Status: complete. Last written by the user, directly in the document at ${NOW}.`,
+      "### Reviewer notes (id: notes)\n"
+        + "Belongs here: Your own flags for the submitter.\n"
+        + `Status: draft. Last written by you at ${NOW}.\n\n`
+        + "Consider exempt category 4.",
+    ].join("\n\n"));
+  });
+
+  it("outlines an unwritten section as unwritten", () => {
+    const empty = empty_document(TEMPLATE, [DocumentAuthor.ASSISTANT]);
+    assert.match(
+      render_document(TEMPLATE, empty, "notes"),
+      /^### Specific aims \(id: aims, required\)\nNot written yet\.\n\n### Reviewer notes/);
+  });
+
   it("leaves out a section the template does not name", () => {
     const trimmed: DocumentTemplate = { ...TEMPLATE, sections: [TEMPLATE.sections[1]] };
     const text = render_document(trimmed, written());
