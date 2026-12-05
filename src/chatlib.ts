@@ -48,6 +48,10 @@ export {
 } from "#tools/document.js";
 
 export {
+  SetTitleTool,
+} from "#tools/chat_title.js";
+
+export {
   BotFailure,
 } from "#core/result.js";
 
