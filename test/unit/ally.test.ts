@@ -115,7 +115,7 @@ describe("Ally.respond (via MockModel)", () => {
       ],
     });
     const context = document_in_hand();
-    const tool = new UpdateSectionTool(context.template, context.document);
+    const tool = new UpdateSectionTool(context);
     const ally = make_ally(mock, ALLY_PROMPTS, new ToolRegistry([tool]), context);
 
     const reply = await ally.respond(history_of(), no_project(), "We measure X.");
@@ -139,7 +139,7 @@ describe("Ally.respond (via MockModel)", () => {
   it("runs under the mode it is given, and opens with that mode's turn", async () => {
     const mock = new MockModel({ reply: "Welcome." });
     const context = document_in_hand();
-    const tool = new UpdateSectionTool(context.template, context.document);
+    const tool = new UpdateSectionTool(context);
     const ally = make_ally(
       mock, ALLY_PROMPTS, new ToolRegistry([tool]), context, AllyMode.DOCUMENT_BUILDER);
 

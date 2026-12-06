@@ -10,6 +10,7 @@ import {
   type ToolSchema,
 } from "#core/tool.js";
 import { as_string, require_string } from "#core/tool_input.js";
+import type { DocumentContext } from "#core/context.js";
 import {
   DocumentAuthor,
   DocumentWriteError,
@@ -31,8 +32,14 @@ import {
 /*
  * Application Usage
  * -----------------------------------------------------------------------------
- * The tool writes to its own copy of the document it was given, and keeps
- * nothing anywhere else. Whoever built the tool reads the copy back.
+ * The tool is built from the document as the model is shown it, so what the
+ * model reads and what it may write agree. The tool writes to its own copy of
+ * that document, and keeps nothing anywhere else. Whoever built the tool reads
+ * the copy back.
+ *
+ * When the user is working on one section, that is the only section the tool
+ * writes: the others are shown without their text, and text that cannot be
+ * read must not be replaced.
  *
  * The description and schema below are what a model reads to decide when and
  * how to write. Rewording them may change model behaviour.
@@ -57,14 +64,13 @@ class UpdateSectionTool implements Tool {
 
   private _template: DocumentTemplate;
   private _document: Document;
+  private _focus: string | null;
   private _now: () => string;
 
-  constructor(
-      template: DocumentTemplate,
-      document: Document,
-      now: () => string = iso_now) {
-    this._template = template;
-    this._document = document;
+  constructor(context: DocumentContext, now: () => string = iso_now) {
+    this._template = context.template;
+    this._document = context.document;
+    this._focus = context.focus ?? null;
     this._now = now;
     this.description =
       "Write or rewrite one section of the document the user sees beside this "
@@ -75,14 +81,13 @@ class UpdateSectionTool implements Tool {
       + "gaps, 'draft' once it is whole but unpolished, and 'needs_review' once "
       + "it is ready for the user to check. Only the user can mark a section "
       + "complete. Do not write facts the user has not given you; ask instead. "
-      + "A section the user wrote themselves is theirs: rewrite it only when "
-      + "they ask, or to fix something you have told them about.";
+      + this._whose_sections();
     this.schema = {
       properties: {
         section_id: {
           type: ToolParamType.String,
           description: "Which section to write.",
-          choices: template.sections.map((section) => section.metadata.id),
+          choices: this._writable_sections(),
         },
         content: {
           type: ToolParamType.String,
@@ -119,6 +124,9 @@ class UpdateSectionTool implements Tool {
   public async run(input: ToolInput): Promise<ToolOutcome> {
     const section_id = require_string(input, "section_id");
     if (!section_id.ok) return section_id;
+    if (null !== this._focus && this._focus !== section_id.value) {
+      return { ok: false, error: this._out_of_focus(this._focus, section_id.value) };
+    }
     const content = require_string(input, "content");
     if (!content.ok) return content;
     const status = _read_status(input["status"]);
@@ -135,6 +143,48 @@ class UpdateSectionTool implements Tool {
     }
     this._document = written.value;
     return { ok: true, value: `Wrote '${section_id.value}' as ${status.value}.` };
+  }
+
+  /*
+   * Idea: The ids of the sections the assistant may write.
+   *
+   * (void) => string[]
+   * Pure
+   * Private
+   */
+  private _writable_sections(): string[] {
+    if (null !== this._focus) return [this._focus];
+    return this._template.sections.map((section) => section.metadata.id);
+  }
+
+  /*
+   * Idea: What the model is told about rewriting the user's own text.
+   *
+   * (void) => string
+   * Choosing a section to work on is the user's leave to rewrite it.
+   * Pure
+   * Private
+   */
+  private _whose_sections(): string {
+    if (null !== this._focus) {
+      return "The user is working on one section with you, and it is the only "
+        + "one you can write. They chose it, so you may rewrite it even where "
+        + "they wrote it themselves.";
+    }
+    return "A section the user wrote themselves is theirs: rewrite it only when "
+      + "they ask, or to fix something you have told them about.";
+  }
+
+  /*
+   * Idea: A write outside the section in focus, in words a model can act on.
+   *
+   * (string, string) => string
+   * Pure
+   * Private
+   */
+  private _out_of_focus(focus: string, section_id: string): string {
+    return `The user is working on '${focus}' only, so nothing was written. `
+      + `Tell them what you would change in '${section_id}'.`;
   }
 
   /*

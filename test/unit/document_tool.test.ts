@@ -31,8 +31,10 @@ function fresh(
   return empty_document(TEMPLATE, writable_by);
 }
 
-function tool_over(document: Document): UpdateSectionTool {
-  return new UpdateSectionTool(TEMPLATE, document, () => "2026-11-06T00:00:00.000Z");
+// The tool over `document`, with the user working on `focus` when one is given.
+function tool_over(document: Document, focus?: string): UpdateSectionTool {
+  const context = { template: TEMPLATE, document, focus };
+  return new UpdateSectionTool(context, () => "2026-11-06T00:00:00.000Z");
 }
 
 describe("UpdateSectionTool", () => {
@@ -107,5 +109,29 @@ describe("UpdateSectionTool", () => {
       error: "This document is not yours to write. Tell the user what you would change.",
     });
     assert.deepEqual(tool.document(), fresh([DocumentAuthor.USER]));
+  });
+
+  it("offers only the section in focus, and says the user chose it", () => {
+    const tool = tool_over(fresh(), "notes");
+    assert.deepEqual(tool.schema.properties["section_id"].choices, ["notes"]);
+    assert.match(tool.description, /They chose it, so you may rewrite it/);
+    assert.doesNotMatch(tool.description, /rewrite it only when they ask/);
+  });
+
+  it("writes the section in focus", async () => {
+    const tool = tool_over(fresh(), "notes");
+    const outcome = await tool.run({ section_id: "notes", content: "Check consent." });
+    assert.deepEqual(outcome, { ok: true, value: "Wrote 'notes' as draft." });
+    assert.equal(tool.document().sections["notes"].text, "Check consent.");
+  });
+
+  it("refuses a section out of focus, writing nothing", async () => {
+    const tool = tool_over(fresh(), "notes");
+    assert.deepEqual(await tool.run({ section_id: "aims", content: "1. Measure X" }), {
+      ok: false,
+      error: "The user is working on 'notes' only, so nothing was written. "
+        + "Tell them what you would change in 'aims'.",
+    });
+    assert.deepEqual(tool.document(), fresh());
   });
 });
