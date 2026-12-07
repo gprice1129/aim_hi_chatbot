@@ -20,6 +20,7 @@ import { ok_or_throw } from "common";
 enum AllyMode {
   GENERAL = "general",
   DOCUMENT_BUILDER = "document_builder",
+  DOCUMENT_FOCUS = "document_focus",
 }
 
 // The modes Ally's prompts must offer.

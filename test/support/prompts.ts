@@ -27,6 +27,7 @@ function branch(name: string, body: string, modes: Record<string, PromptNode>): 
 const ALLY_PROMPTS = branch("Ally", "You are Ally.\n\n{mode}", {
   general: leaf("General", "Be general."),
   document_builder: leaf("Document Builder", "Build the document.", "Begin the document."),
+  document_focus: leaf("Document Focus", "Work on one section."),
 });
 
 const SUMMARY_PROMPTS = leaf("Summarizer", "Summarize the chat.");
