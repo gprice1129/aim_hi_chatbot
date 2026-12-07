@@ -104,4 +104,5 @@ export type {
   HistorySource,
   ProjectContextSource,
   ProjectContext,
+  DocumentContext,
 } from "#core/context.js";
