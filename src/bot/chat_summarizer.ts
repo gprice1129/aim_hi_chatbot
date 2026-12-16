@@ -12,7 +12,7 @@ import type { Model } from "#core/model.js";
 import type { BotReply } from "#core/result.js";
 import { compose_prompt, type PromptNode } from "#prompts/prompt_tree.js";
 
-import { ok_or_throw } from "common";
+import { ok_or_throw, type Logger } from "common";
 
 // The summarizer runs one way; its prompts must offer no modes.
 const CHAT_SUMMARY_MODES: readonly string[] = [];
@@ -20,10 +20,12 @@ const CHAT_SUMMARY_MODES: readonly string[] = [];
 class ChatSummarizer {
   private _model: Model;
   private _system_prompt: string;
+  private _logger: Logger;
 
-  constructor(model: Model, system_prompt: string) {
+  constructor(model: Model, system_prompt: string, logger: Logger) {
     this._model = model;
     this._system_prompt = system_prompt;
+    this._logger = logger;
   }
 
   /*
@@ -38,7 +40,7 @@ class ChatSummarizer {
    * Public
    */
   async summarize(history: Memory[]): Promise<BotReply> {
-    const bot = new Chatbot({ model: this._model });
+    const bot = new Chatbot({ model: this._model, logger: this._logger });
     bot.add_str_to_memory(_render_transcript(history));
     return bot.gen_reply({ system_prompt: this._system_prompt });
   }
@@ -70,11 +72,12 @@ function _text_of(turn: Memory): string {
 }
 
 /*
- * Signature: (Model, PromptNode) => ChatSummarizer
+ * Signature: (Model, PromptNode, Logger) => ChatSummarizer
  * Pure
  * Public
  */
-function make_chat_summarizer(model: Model, prompts: PromptNode): ChatSummarizer {
+function make_chat_summarizer(
+    model: Model, prompts: PromptNode, logger: Logger): ChatSummarizer {
   const composed = ok_or_throw(compose_prompt(prompts, []), "ChatSummarizer");
-  return new ChatSummarizer(model, composed.context);
+  return new ChatSummarizer(model, composed.context, logger);
 }

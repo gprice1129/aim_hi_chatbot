@@ -82,6 +82,8 @@ interface ModelOpts {
 interface Model {
   str_to_memory(arg0: string): Memory;
   gen_message(arg0: Memory[], arg1: ModelOpts): Promise<ModelMessage>;
+  // TODO:[model] return a Result whose error says why the turn held no reply,
+  // in place of false, so a caller need not read the message to find out.
   extract_content(arg0: ModelMessage): string[] | false;
   // Whether this turn is a request to run tools rather than a reply.
   wants_tools(arg0: ModelMessage): boolean;

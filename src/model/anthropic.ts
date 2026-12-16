@@ -163,13 +163,14 @@ class AnthropicModel implements Model {
     return { params: { ...base, stream: true }, stream };
   }
 
+  /*
+   * (Anthropic.Message) => string[] | false
+   * The text blocks of a turn that stopped to reply; false for any other stop.
+   * Pure
+   * Public
+   */
   public extract_content(msg: Anthropic.Message): string[] | false {
-    console.log(`Token usage metrics: ${JSON.stringify(msg.usage,null,2)}`);
-    const stop_reason = msg.stop_reason;
-    if (AnthropicStopReason.END_TURN !== stop_reason) {
-      console.error(`Error: API message extraction failed. Stop reason: ${stop_reason}`);
-      return false;
-    }
+    if (AnthropicStopReason.END_TURN !== msg.stop_reason) return false;
     const text_blocks = [];
     for (let i = 0; i < msg.content.length; i++) {
       const block = msg.content[i];

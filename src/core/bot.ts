@@ -20,6 +20,8 @@ import {
   type BotTrace
 } from "#core/trace.js";
 
+import type { Logger } from "common";
+
 // How many rounds of tool execution one reply may take before the bot gives up.
 const DEFAULT_MAX_TOOL_ROUNDS = 8;
 
@@ -33,6 +35,8 @@ interface ChatbotMode {
 
 interface ChatbotOpts {
   model: Model;
+  // Where the bot reports what happens while it replies.
+  logger: Logger;
   modes?: Record<string, ChatbotMode>;
   init_memory?: Memory[];
   // Tools this bot may call. Omit for a bot that only converses.
@@ -42,6 +46,7 @@ interface ChatbotOpts {
 
 class Chatbot {
   private _model: Model;
+  private _logger: Logger;
   private _modes: Record<string, ChatbotMode> | null;
   private _current_mode: string | null;
   private _memories: Memory[];
@@ -52,6 +57,7 @@ class Chatbot {
 
   constructor(opts: ChatbotOpts) {
     this._model = opts.model;
+    this._logger = opts.logger;
     this._modes = opts.modes ?? null;
     this._current_mode = null;
     this._memories = opts.init_memory ?? []; // TODO: [memory] breaks abstraction
@@ -180,7 +186,8 @@ class Chatbot {
    * When the bot has tools, this is the agentic loop for tool usage.
    * It returns only on a turn that stopped to reply or on the round cap.
    * A stream is honoured as ReplyStream describes.
-   * Side Effect: network calls to the model; runs tools; mutates memory state
+   * Side Effect: network calls to the model; runs tools; mutates memory state;
+   * logs each model call's token usage and a turn it could not use
    * Public
    */
   public async gen_reply(opts: ModelOpts): Promise<BotReply> {
@@ -205,19 +212,16 @@ class Chatbot {
         return { ok: false, error: { failure, cause: err } };
       }
       note_model_call(trace, msg);
+      this._logger.info("model usage", { usage: msg.usage });
 
       if (null === registry || !this._model.wants_tools(msg)) {
         const content = this.extract_content(msg);
-        if (false === content) {
-          return { ok: false, error: { failure: BotFailure.INCOMPLETE } };
-        }
+        if (false === content) return this._incomplete_reply(msg);
         return { ok: true, value: content };
       }
 
       const calls = this._model.extract_tool_calls(msg);
-      if (0 === calls.length) {
-        return { ok: false, error: { failure: BotFailure.INCOMPLETE } };
-      }
+      if (0 === calls.length) return this._incomplete_reply(msg);
       if (round >= this._max_tool_rounds) {
         return { ok: false, error: { failure: BotFailure.TOOL_LIMIT } };
       }
@@ -250,6 +254,17 @@ class Chatbot {
       this.add_memory(this._model.msg_to_memory(msg));
       this.add_memory(this._model.tool_results_to_memory(results));
     }
+  }
+
+  /*
+   * (ModelMessage) => BotReply
+   * The failure for a turn that holds nothing usable.
+   * Side Effect: logs why the model stopped
+   * Private
+   */
+  private _incomplete_reply(msg: ModelMessage): BotReply {
+    this._logger.error("model reply incomplete", { stop_reason: msg.stop_reason });
+    return { ok: false, error: { failure: BotFailure.INCOMPLETE } };
   }
 }
 

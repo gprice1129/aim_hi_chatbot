@@ -14,7 +14,7 @@ import type { BotReply } from "#core/result.js";
 import type { BotTrace } from "#core/trace.js";
 import { compose_prompt, type PromptNode } from "#prompts/prompt_tree.js";
 
-import { ok_or_throw } from "common";
+import { ok_or_throw, type Logger } from "common";
 
 // The ways Ally can be used.
 enum AllyMode {
@@ -88,7 +88,7 @@ class Ally {
 }
 
 /*
- * Signature: (Model, PromptNode, ToolRegistry?, DocumentContext?, AllyMode?) => Ally
+ * Signature: (Model, PromptNode, Logger, ToolRegistry?, DocumentContext?, AllyMode?) => Ally
  * Without tools Ally only converses. Given a document, Ally reads it as it
  * stands each turn; writing it is a tool the caller offers alongside. Ally is
  * general unless given another mode. The mode's opening turn, if its prompt
@@ -99,11 +99,12 @@ class Ally {
 function make_ally(
     model: Model,
     prompts: PromptNode,
+    logger: Logger,
     tools?: ToolRegistry,
     document?: DocumentContext,
     mode: AllyMode = AllyMode.GENERAL): Ally {
   const composed = ok_or_throw(compose_prompt(prompts, [mode]), "Ally");
-  const bot = new Chatbot({ model, tools });
+  const bot = new Chatbot({ model, logger, tools });
   return new Ally(
     bot, new ContextAssembler(), composed.context, composed.prompt, document ?? null);
 }

@@ -3,11 +3,12 @@ import * as assert from "node:assert/strict";
 
 import { make_grant_reviewer, GrantReviewMode } from "#bot/grant_reviewer.js";
 import { MockModel } from "#model/mock.js";
+import { default_logger } from "common";
 import { GRANT_REVIEW_PROMPTS, branch, leaf } from "../support/prompts.ts";
 
 describe("GrantReviewer (via MockModel)", () => {
   it("offers every review mode, named as its prompt names it", () => {
-    const reviewer = make_grant_reviewer(new MockModel({ reply: "ok" }), GRANT_REVIEW_PROMPTS);
+    const reviewer = make_grant_reviewer(new MockModel({ reply: "ok" }), GRANT_REVIEW_PROMPTS, default_logger());
     for (const mode of Object.values(GrantReviewMode)) {
       assert.equal(reviewer.set_mode(mode), true, mode);
       assert.equal(reviewer.mode_prompt(), `Begin ${mode}.`);
@@ -16,7 +17,7 @@ describe("GrantReviewer (via MockModel)", () => {
 
   it("reviews under the composed mode with the documents filled in, opened by the mode's prompt", async () => {
     const mock = new MockModel({ reply: "ok" });
-    const reviewer = make_grant_reviewer(mock, GRANT_REVIEW_PROMPTS);
+    const reviewer = make_grant_reviewer(mock, GRANT_REVIEW_PROMPTS, default_logger());
     reviewer.set_mode(GrantReviewMode.SCORED);
     reviewer.set_context({ rfa: "the rfa", proposal: "the proposal" });
 
@@ -32,7 +33,7 @@ describe("GrantReviewer (via MockModel)", () => {
   it("refuses prompts missing a review mode", () => {
     const prompts = branch("Reviewer", "{mode}", { standard: leaf("Standard", "Only one.") });
     assert.throws(
-      () => make_grant_reviewer(new MockModel({ reply: "ok" }), prompts),
+      () => make_grant_reviewer(new MockModel({ reply: "ok" }), prompts, default_logger()),
       /no mode 'summary'/);
   });
 });

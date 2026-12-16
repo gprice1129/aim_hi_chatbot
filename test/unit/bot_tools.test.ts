@@ -8,6 +8,7 @@ import { BotFailure } from "#core/result.js";
 import type { Tool, ToolInput, ToolOutcome } from "#core/tool.js";
 import type { Memory } from "#core/memory.js";
 import type { Model } from "#core/model.js";
+import { LogLevel, default_logger, recording_logger } from "common";
 
 // A tool that records what it was called with so the loop can be assert what
 // the model asked for and what the bot ran.
@@ -42,7 +43,7 @@ describe("Chatbot tool loop", () => {
         "Whisper runs locally.",
       ],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([tool]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]) });
 
     const reply = await bot.gen_reply({});
 
@@ -55,7 +56,7 @@ describe("Chatbot tool loop", () => {
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_search", input: { q: "x" } }] }, "done"],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     await bot.gen_reply({ system_prompt: "be brief" });
 
@@ -70,7 +71,7 @@ describe("Chatbot tool loop", () => {
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_search", input: { q: "phi" } }] }, "done"],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search", "RESULT")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search", "RESULT")]) });
 
     await bot.gen_reply({});
 
@@ -94,7 +95,7 @@ describe("Chatbot tool loop", () => {
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_serch", input: {} }] }, "recovered"],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     const reply = await bot.gen_reply({});
 
@@ -114,7 +115,7 @@ describe("Chatbot tool loop", () => {
         "done",
       ],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([search, get]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([search, get]) });
 
     await bot.gen_reply({});
 
@@ -135,7 +136,7 @@ describe("Chatbot tool loop", () => {
         "answer",
       ],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([tool]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]) });
 
     const reply = await bot.gen_reply({});
 
@@ -150,7 +151,7 @@ describe("Chatbot tool loop", () => {
       replies: Array.from({ length: 10 },
         () => ({ calls: [{ name: "kg_search", input: { q: "again" } }] })),
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([tool]), max_tool_rounds: 2 });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]), max_tool_rounds: 2 });
 
     const reply = await bot.gen_reply({});
 
@@ -162,7 +163,7 @@ describe("Chatbot tool loop", () => {
 
   it("treats a tool request naming no tools as an incomplete turn", async () => {
     const model = new MockModel({ replies: [{ calls: [] }] });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     const reply = await bot.gen_reply({});
 
@@ -171,9 +172,37 @@ describe("Chatbot tool loop", () => {
     assert.equal(model.calls().length, 1);
   });
 
+  it("reports why the model stopped when a turn is incomplete", async () => {
+    const { logger, events } = recording_logger();
+    const model = new MockModel({ replies: [{ calls: [] }] });
+    const bot = new Chatbot({ model, logger, tools: new ToolRegistry([recorder("kg_search")]) });
+
+    await bot.gen_reply({});
+
+    assert.deepEqual(events.at(-1), {
+      level: LogLevel.ERROR,
+      message: "model reply incomplete",
+      fields: { stop_reason: "tool_use" },
+    });
+  });
+
+  it("reports token usage once for each model call", async () => {
+    const { logger, events } = recording_logger();
+    const model = new MockModel({
+      replies: [{ calls: [{ name: "kg_search", input: { q: "transcription" } }] }, "Done."],
+    });
+    const bot = new Chatbot({ model, logger, tools: new ToolRegistry([recorder("kg_search")]) });
+
+    await bot.gen_reply({});
+
+    assert.deepEqual(
+      events.map((event) => [event.level, event.message, Object.keys(event.fields)]),
+      [[LogLevel.INFO, "model usage", ["usage"]], [LogLevel.INFO, "model usage", ["usage"]]]);
+  });
+
   it("leaves a bot with no tools exactly as it was", async () => {
     const model = new MockModel({ reply: "plain reply" });
-    const bot = new Chatbot({ model });
+    const bot = new Chatbot({ model, logger: default_logger() });
 
     const reply = await bot.gen_reply({ system_prompt: "hello" });
 
@@ -187,7 +216,7 @@ describe("Chatbot tool loop", () => {
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_search", input: { q: "phi" } }] }, "done"],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search", "RESULT")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search", "RESULT")]) });
 
     await bot.gen_reply({});
 
@@ -204,7 +233,7 @@ describe("Chatbot tool loop", () => {
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_serch", input: {} }] }, "recovered", "plain"],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     await bot.gen_reply({});
     const failed = bot.trace();
@@ -236,7 +265,7 @@ describe("Chatbot tool loop", () => {
         return model.gen_message(memories, opts);
       },
     };
-    const bot = new Chatbot({ model: failing, tools: new ToolRegistry([recorder("kg_search")]) });
+    const bot = new Chatbot({ model: failing, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     const reply = await bot.gen_reply({});
 
@@ -252,7 +281,7 @@ describe("Chatbot tool loop", () => {
         "Found it.",
       ],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([tool]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]) });
     const events: string[] = [];
 
     await bot.gen_reply({ stream: {
@@ -289,7 +318,7 @@ describe("Chatbot tool loop", () => {
   it("classifies a reply its host aborted as cancelled", async () => {
     const controller = new AbortController();
     controller.abort();
-    const bot = new Chatbot({ model: new MockModel() });
+    const bot = new Chatbot({ model: new MockModel(), logger: default_logger() });
 
     const reply = await bot.gen_reply({ stream: { on_event: () => {}, abort_signal: controller.signal } });
 
@@ -314,7 +343,7 @@ describe("Chatbot tool loop", () => {
     const model = new MockModel({
       replies: [{ text: "Working.", calls: [{ name: "slow" }] }, "done"],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([tool]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]) });
 
     const pending = bot.gen_reply({ stream: { on_event: () => {}, abort_signal: controller.signal } });
     await seen_start;
@@ -334,7 +363,7 @@ describe("Chatbot tool loop", () => {
   it("classifies an abort that lands mid-turn as cancelled, after the text so far", async () => {
     const controller = new AbortController();
     const model = new MockModel({ replies: [{ deltas: ["Part one, ", "part two."] }] });
-    const bot = new Chatbot({ model });
+    const bot = new Chatbot({ model, logger: default_logger() });
     const seen: string[] = [];
 
     const reply = await bot.gen_reply({ stream: {
@@ -360,7 +389,7 @@ describe("Chatbot tool loop", () => {
         { deltas: ["Found ", "it."] },
       ],
     });
-    const bot = new Chatbot({ model, tools: new ToolRegistry([recorder("kg_search")]) });
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     const reply = await bot.gen_reply({ stream: {
       on_event: (event) => {
@@ -396,7 +425,7 @@ describe("Chatbot tool loop", () => {
         throw new Error("upstream 503");
       },
     };
-    const bot = new Chatbot({ model: failing });
+    const bot = new Chatbot({ model: failing, logger: default_logger() });
 
     const reply = await bot.gen_reply({ stream: { on_event: () => {}, abort_signal: controller.signal } });
 

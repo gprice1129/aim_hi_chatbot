@@ -8,7 +8,7 @@ import type { Tool } from "#core/tool.js";
 import type { Memory } from "#core/memory.js";
 import type { DocumentContext, HistorySource, ProjectContextSource } from "#core/context.js";
 import { UpdateSectionTool } from "#tools/document.js";
-import { DocumentAuthor, empty_document, type DocumentTemplate } from "common";
+import { DocumentAuthor, default_logger, empty_document, type DocumentTemplate } from "common";
 import { ALLY_PROMPTS, branch, leaf } from "../support/prompts.ts";
 
 // Ally's prompts with an opening turn declared on the mode it starts in.
@@ -51,14 +51,14 @@ function tool_named(name: string): Tool {
 describe("Ally.respond (via MockModel)", () => {
   it("returns the model's reply", async () => {
     const mock = new MockModel({ reply: "ally says hi" });
-    const ally = make_ally(mock, ALLY_PROMPTS);
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger());
     const reply = await ally.respond(history_of(), no_project(), "hello");
     assert.deepEqual(reply, { ok: true, value: ["ally says hi"] });
   });
 
   it("generates once, under the Ally system prompt, with history then the live turn last", async () => {
     const mock = new MockModel({ reply: "ok" });
-    const ally = make_ally(mock, ALLY_PROMPTS);
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger());
     const history = history_of(
       { role: "user", content: "earlier question" },
       { role: "assistant", content: "earlier answer" },
@@ -82,7 +82,7 @@ describe("Ally.respond (via MockModel)", () => {
 
   it("offers its tools to the model when given any", async () => {
     const mock = new MockModel({ reply: "ok" });
-    const ally = make_ally(mock, ALLY_PROMPTS, new ToolRegistry([tool_named("kg_search")]));
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger(), new ToolRegistry([tool_named("kg_search")]));
 
     await ally.respond(history_of(), no_project(), "hello");
 
@@ -91,7 +91,7 @@ describe("Ally.respond (via MockModel)", () => {
 
   it("exposes the trace of its last respond", async () => {
     const mock = new MockModel({ reply: "ok" });
-    const ally = make_ally(mock, ALLY_PROMPTS);
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger());
 
     await ally.respond(history_of(), no_project(), "hello");
 
@@ -102,7 +102,7 @@ describe("Ally.respond (via MockModel)", () => {
   it("offers no tools when given none", async () => {
     const mock = new MockModel({ reply: "ok" });
 
-    await make_ally(mock, ALLY_PROMPTS).respond(history_of(), no_project(), "hello");
+    await make_ally(mock, ALLY_PROMPTS, default_logger()).respond(history_of(), no_project(), "hello");
 
     assert.equal(mock.calls()[0].opts.tools, undefined);
   });
@@ -116,7 +116,7 @@ describe("Ally.respond (via MockModel)", () => {
     });
     const context = document_in_hand();
     const tool = new UpdateSectionTool(context);
-    const ally = make_ally(mock, ALLY_PROMPTS, new ToolRegistry([tool]), context);
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger(), new ToolRegistry([tool]), context);
 
     const reply = await ally.respond(history_of(), no_project(), "We measure X.");
 
@@ -131,7 +131,7 @@ describe("Ally.respond (via MockModel)", () => {
   it("composes no document when given none", async () => {
     const mock = new MockModel({ reply: "ok" });
 
-    await make_ally(mock, ALLY_PROMPTS).respond(history_of(), no_project(), "hello");
+    await make_ally(mock, ALLY_PROMPTS, default_logger()).respond(history_of(), no_project(), "hello");
 
     assert.ok(!(mock.calls()[0].opts.system_prompt ?? "").includes("The document being written"));
   });
@@ -141,7 +141,8 @@ describe("Ally.respond (via MockModel)", () => {
     const context = document_in_hand();
     const tool = new UpdateSectionTool(context);
     const ally = make_ally(
-      mock, ALLY_PROMPTS, new ToolRegistry([tool]), context, AllyMode.DOCUMENT_BUILDER);
+      mock, ALLY_PROMPTS, default_logger(), new ToolRegistry([tool]), context,
+      AllyMode.DOCUMENT_BUILDER);
 
     await ally.respond(history_of(), no_project(), null);
 
@@ -152,7 +153,7 @@ describe("Ally.respond (via MockModel)", () => {
 
   it("speaks first from the prompt's opening turn when given no message", async () => {
     const mock = new MockModel({ reply: "Welcome. What is the study about?" });
-    const ally = make_ally(mock, OPENING_PROMPTS);
+    const ally = make_ally(mock, OPENING_PROMPTS, default_logger());
 
     const reply = await ally.respond(history_of(), no_project(), null);
 
@@ -164,14 +165,14 @@ describe("Ally.respond (via MockModel)", () => {
   it("takes the user's message over the opener when given both", async () => {
     const mock = new MockModel({ reply: "ok" });
 
-    await make_ally(mock, OPENING_PROMPTS).respond(history_of(), no_project(), "hello");
+    await make_ally(mock, OPENING_PROMPTS, default_logger()).respond(history_of(), no_project(), "hello");
 
     assert.deepEqual(mock.calls()[0].memories, [{ role: "user", content: "hello" }]);
   });
 
   it("refuses to speak first under a prompt that declares no opening turn", async () => {
     const mock = new MockModel({ reply: "ok" });
-    const ally = make_ally(mock, ALLY_PROMPTS);
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger());
 
     await assert.rejects(() => ally.respond(history_of(), no_project(), null), /no opening turn/);
     assert.equal(mock.calls().length, 0);
@@ -181,7 +182,7 @@ describe("Ally.respond (via MockModel)", () => {
 describe("make_ally", () => {
   it("refuses prompts that lack the mode Ally starts in", () => {
     const mock = new MockModel({ reply: "ok" });
-    assert.throws(() => make_ally(mock, leaf("Ally", "No modes.")), /general/);
+    assert.throws(() => make_ally(mock, leaf("Ally", "No modes."), default_logger()), /general/);
   });
 
   it("refuses prompts that lack the mode it is given", () => {
@@ -190,7 +191,7 @@ describe("make_ally", () => {
       general: leaf("General", "Be general."),
     });
     assert.throws(
-      () => make_ally(mock, prompts, undefined, undefined, AllyMode.DOCUMENT_BUILDER),
+      () => make_ally(mock, prompts, default_logger(), undefined, undefined, AllyMode.DOCUMENT_BUILDER),
       /document_builder/);
   });
 });

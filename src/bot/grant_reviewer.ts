@@ -12,7 +12,7 @@ import type { Model } from "#core/model.js";
 import type { BotReply } from "#core/result.js";
 import { compose_prompt, type PromptNode } from "#prompts/prompt_tree.js";
 
-import { ok_or_throw } from "common";
+import { ok_or_throw, type Logger } from "common";
 
 interface GrantReviewContent {
   rfa: string;
@@ -67,13 +67,14 @@ class GrantReviewer {
 }
 
 /*
- * Signature: (Model, PromptNode) => GrantReviewer
+ * Signature: (Model, PromptNode, Logger) => GrantReviewer
  * Pure
  * Public
  */
-function make_grant_reviewer(model: Model, prompts: PromptNode): GrantReviewer {
+function make_grant_reviewer(model: Model, prompts: PromptNode, logger: Logger): GrantReviewer {
   const bot = new Chatbot({
     model,
+    logger,
     modes: _make_modes(prompts),
   });
   return new GrantReviewer(bot, new ContextAssembler());

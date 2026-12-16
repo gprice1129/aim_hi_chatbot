@@ -3,13 +3,14 @@ import * as assert from "node:assert/strict";
 
 import { make_chat_summarizer } from "#bot/chat_summarizer.js";
 import { MockModel } from "#model/mock.js";
+import { default_logger } from "common";
 import type { Memory } from "#core/memory.js";
 import { SUMMARY_PROMPTS } from "../support/prompts.ts";
 
 describe("ChatSummarizer.summarize (via MockModel)", () => {
   it("returns the model's scripted summary", async () => {
     const mock = new MockModel({ replies: ["a short, factual digest"] });
-    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS);
+    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS, default_logger());
     const reply = await summarizer.summarize([
       { role: "user", content: "let's standardize on postgres" },
       { role: "assistant", content: "agreed, postgres it is" },
@@ -19,7 +20,7 @@ describe("ChatSummarizer.summarize (via MockModel)", () => {
 
   it("sends the whole transcript inside one user turn, under its prompt, in a single call", async () => {
     const mock = new MockModel({ reply: "ok" });
-    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS);
+    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS, default_logger());
     const history: Memory[] = [
       { role: "user", content: "first question" },
       { role: "assistant", content: "first answer" },
@@ -45,7 +46,7 @@ describe("ChatSummarizer.summarize (via MockModel)", () => {
     // the model would continue instead of summarize. The model must always be
     // answering a user turn.
     const mock = new MockModel({ reply: "ok" });
-    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS);
+    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS, default_logger());
 
     await summarizer.summarize([
       { role: "user", content: "a question" },
@@ -62,7 +63,7 @@ describe("ChatSummarizer.summarize (via MockModel)", () => {
     // must never leak into a later chat's summary (else one user's private
     // conversation lands in another's memory).
     const mock = new MockModel({ reply: "ok" });
-    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS);
+    const summarizer = make_chat_summarizer(mock, SUMMARY_PROMPTS, default_logger());
 
     await summarizer.summarize([{ role: "user", content: "chat A secret" }]);
     await summarizer.summarize([{ role: "user", content: "chat B" }]);
