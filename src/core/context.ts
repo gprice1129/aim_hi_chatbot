@@ -192,6 +192,9 @@ class ContextAssembler {
    * (Memory[], number, boolean) => Windowed
    * Select the most recent turns that fit a token budget, dropping oldest first.
    * What was left out is returned beside what was kept.
+   *
+   * TODO:[context] the most recent turn is measured twice: here, for the
+   * running total, and again inside _clamp_memory. Measure it once.
    * Pure
    * Private
    */
