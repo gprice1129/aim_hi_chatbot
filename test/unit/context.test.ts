@@ -87,65 +87,70 @@ describe("ContextAssembler constructor", () => {
 describe("ContextAssembler.clamp_message", () => {
   const a = new ContextAssembler(BUDGET);
 
-  it("returns a message under the cap unchanged", () => {
-    assert.equal(a.clamp_message("hello"), "hello"); // 5 chars -> 2 tokens
+  it("returns a message under the cap unchanged, with no cut", () => {
+    // 5 chars -> 2 tokens
+    assert.deepEqual(a.clamp_message("hello"), { text: "hello", cut: null });
   });
 
-  it("returns a message exactly at the cap unchanged", () => {
+  it("returns a message exactly at the cap unchanged, with no cut", () => {
     const msg = "x".repeat(12); // 12 chars == 3 tokens == max_message_tokens
-    assert.equal(a.clamp_message(msg), msg);
+    assert.deepEqual(a.clamp_message(msg), { text: msg, cut: null });
   });
 
-  it("truncates an over-cap message and keeps the head", () => {
+  it("truncates an over-cap message, keeps the head, and returns the cut", () => {
     const out = a.clamp_message("x".repeat(20)); // 5 tokens > 3
-    assert.ok(out.startsWith("x".repeat(12)));    // head is 3 tokens of chars
-    assert.ok(out.includes("truncated"));
-    assert.ok(out.includes("message"));
-    assert.ok(out.includes("tokens"));
+    assert.ok(out.text.startsWith("x".repeat(12))); // head is 3 tokens of chars
+    assert.ok(out.text.includes("truncated"));
+    assert.ok(out.text.includes("message"));
+    assert.ok(out.text.includes("tokens"));
+    assert.deepEqual(out.cut, { part: "message", tokens: 5, max_tokens: 3 });
   });
 
-  it("returns an empty message unchanged", () => {
-    assert.equal(a.clamp_message(""), "");
+  it("returns an empty message unchanged, with no cut", () => {
+    assert.deepEqual(a.clamp_message(""), { text: "", cut: null });
   });
 });
 
 describe("ContextAssembler.clamp_document", () => {
   const a = new ContextAssembler(BUDGET);
 
-  it("returns a document under the cap unchanged", () => {
-    assert.equal(a.clamp_document("rfa", "short"), "short");
+  it("returns a document under the cap unchanged, with no cut", () => {
+    assert.deepEqual(a.clamp_document("rfa", "short"), { text: "short", cut: null });
   });
 
-  it("truncates an over-cap document and names the label in the notice", () => {
+  it("truncates an over-cap document, names the label in the notice, and returns the cut", () => {
     const out = a.clamp_document("rfa", "x".repeat(20));
-    assert.ok(out.startsWith("x".repeat(12)));
-    assert.ok(out.includes("truncated"));
-    assert.ok(out.includes("rfa"));
+    assert.ok(out.text.startsWith("x".repeat(12)));
+    assert.ok(out.text.includes("truncated"));
+    assert.ok(out.text.includes("rfa"));
+    assert.deepEqual(out.cut, { part: "rfa", tokens: 5, max_tokens: 3 });
   });
 
   it("honors a per-instance budget override", () => {
     const wide = new ContextAssembler({ max_document_tokens: 100 });
     const doc = "x".repeat(64); // 16 tokens: over the small budget, under 100
-    assert.equal(wide.clamp_document("rfa", doc), doc);
+    assert.deepEqual(wide.clamp_document("rfa", doc), { text: doc, cut: null });
   });
 });
 
 describe("ContextAssembler.window_history", () => {
   const a = new ContextAssembler(BUDGET);
 
-  it("returns empty for empty input", () => {
-    assert.deepEqual(a.window_history([]), []);
+  it("keeps nothing and leaves nothing out for empty input", () => {
+    assert.deepEqual(a.window_history([]), { kept: [], cut: null, dropped: 0 });
   });
 
   it("returns history under both caps unchanged and in chronological order", () => {
     const history = [user("aa"), user("bb"), user("cc")]; // 3 turns, 1 token each
-    assert.deepEqual(a.window_history(history), history);
+    assert.deepEqual(a.window_history(history), { kept: history, cut: null, dropped: 0 });
   });
 
   it("keeps only the most recent turns when the count cap is exceeded", () => {
     const history = [user("a"), user("b"), user("c"), user("d"), user("e")];
     // max_history_messages == 3 -> keep the last three, chronological.
-    assert.deepEqual(a.window_history(history), [user("c"), user("d"), user("e")]);
+    assert.deepEqual(
+      a.window_history(history),
+      { kept: [user("c"), user("d"), user("e")], cut: null, dropped: 2 });
   });
 
   it("drops oldest turns when the token budget is exceeded", () => {
@@ -153,34 +158,41 @@ describe("ContextAssembler.window_history", () => {
     // Use a high count cap so only the token budget bites.
     const wide = new ContextAssembler({ ...BUDGET, max_history_messages: 100 });
     const history = ["a", "b", "c", "d", "e"].map((ch) => user(ch.repeat(8)));
-    assert.deepEqual(
-      wide.window_history(history),
-      [user("c".repeat(8)), user("d".repeat(8)), user("e".repeat(8))],
-    );
+    assert.deepEqual(wide.window_history(history), {
+      kept: [user("c".repeat(8)), user("d".repeat(8)), user("e".repeat(8))],
+      cut: null,
+      dropped: 2,
+    });
   });
 
   it("keeps the single most recent turn, clamped, when it alone exceeds the budget", () => {
     const history = [user("x".repeat(40))]; // 10 tokens > 6
     const out = a.window_history(history);
-    assert.equal(out.length, 1);
-    assert.ok(typeof out[0].content === "string" && out[0].content.includes("truncated"));
+    assert.equal(out.kept.length, 1);
+    const content = out.kept[0].content;
+    assert.ok(typeof content === "string" && content.includes("truncated"));
+    assert.deepEqual(out.cut, { part: "history turn", tokens: 10, max_tokens: 6 });
+    assert.equal(out.dropped, 0);
   });
 
   it("never collapses to empty: most recent turn survives even when older turns are dropped", () => {
     const history = [user("aa"), user("y".repeat(40))];
     const out = a.window_history(history);
-    assert.equal(out.length, 1);
-    assert.ok(typeof out[0].content === "string" && out[0].content.startsWith("y"));
+    assert.equal(out.kept.length, 1);
+    const content = out.kept[0].content;
+    assert.ok(typeof content === "string" && content.startsWith("y"));
+    assert.equal(out.dropped, 1);
   });
 
   it("honors an explicit token budget argument", () => {
     const wide = new ContextAssembler({ ...BUDGET, max_history_messages: 100 });
     const history = ["a", "b", "c", "d"].map((ch) => user(ch.repeat(8))); // 2 tokens each
     // Budget of 4 tokens -> only the last two (4 tokens) fit.
-    assert.deepEqual(
-      wide.window_history(history, 4),
-      [user("c".repeat(8)), user("d".repeat(8))],
-    );
+    assert.deepEqual(wide.window_history(history, 4), {
+      kept: [user("c".repeat(8)), user("d".repeat(8))],
+      cut: null,
+      dropped: 2,
+    });
   });
 
   it("does not mutate the input array", () => {
@@ -193,7 +205,7 @@ describe("ContextAssembler.window_history", () => {
 
   it("returns a new array, not the input reference", () => {
     const history = [user("a")];
-    assert.notEqual(a.window_history(history), history);
+    assert.notEqual(a.window_history(history).kept, history);
   });
 });
 
@@ -483,18 +495,6 @@ describe("ContextAssembler.assemble reports what it cut", () => {
       project: project_of({ instructions: null, memory: [user("mmmm"), user("nnnn")] }),
     });
     assert.deepEqual(out.cuts, { truncated: [], dropped_turns: 2 });
-  });
-});
-
-describe("ContextAssembler.document_cut", () => {
-  it("is null for a document that fits", () => {
-    assert.equal(new ContextAssembler(BUDGET).document_cut("rfa", "x".repeat(12)), null);
-  });
-
-  it("names the document and gives its size and its cap when it is over", () => {
-    assert.deepEqual(
-      new ContextAssembler(BUDGET).document_cut("rfa", "x".repeat(20)),
-      { part: "rfa", tokens: 5, max_tokens: 3 });
   });
 });
 

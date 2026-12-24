@@ -48,17 +48,16 @@ class GrantReviewer {
     // TODO:[grant reviewer] validate content
     const mode_context = this.mode_context();
     if (null === mode_context) return false;
+    const rfa = this._assembler.clamp_document("rfa", content.rfa);
+    const proposal = this._assembler.clamp_document("proposal", content.proposal ?? "");
+    const aims = this._assembler.clamp_document("aims", content.aims ?? "");
     this._context = mode_context
-      .replace(/{rfaContent}/g, this._assembler.clamp_document("rfa", content.rfa))
-      .replace(/{proposalContent}/g, this._assembler.clamp_document("proposal", content.proposal ?? ""))
-      .replace(/{aimsContent}/g, this._assembler.clamp_document("aims", content.aims ?? ""));
-    const found = [
-      this._assembler.document_cut("rfa", content.rfa),
-      this._assembler.document_cut("proposal", content.proposal ?? ""),
-      this._assembler.document_cut("aims", content.aims ?? ""),
-    ];
+      .replace(/{rfaContent}/g, rfa.text)
+      .replace(/{proposalContent}/g, proposal.text)
+      .replace(/{aimsContent}/g, aims.text);
     this._cuts = {
-      truncated: found.filter((cut): cut is ContextCut => null !== cut),
+      truncated: [rfa.cut, proposal.cut, aims.cut]
+        .filter((cut): cut is ContextCut => null !== cut),
       dropped_turns: 0,
     };
     return true;

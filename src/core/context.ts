@@ -114,6 +114,26 @@ interface ContextCuts {
   dropped_turns: number;
 }
 
+// A text held to its cap, with the cut that took, or null when it fit.
+interface Clamped {
+  text: string;
+  cut: ContextCut | null;
+}
+
+// A memory held to its cap, with the cut that took, or null when none was made.
+interface ClampedMemory {
+  memory: Memory;
+  cut: ContextCut | null;
+}
+
+// The turns that fit a budget, with what was left out: the cut made of the
+// most recent turn, or null, and how many turns were dropped whole.
+interface Windowed {
+  kept: Memory[];
+  cut: ContextCut | null;
+  dropped: number;
+}
+
 // The model-ready result of assembly, with what was left out to make it fit
 interface AssembledContext {
   system: string;
@@ -134,38 +154,29 @@ class ContextAssembler {
   }
 
   /*
-   * (string, string) => string
+   * (string, string) => Clamped
    * Clamp a single injected document to its token cap, appending a notice so the
-   * model knows content was elided.
+   * model knows content was elided. The cut is returned beside the text.
    * Pure
    * Public
    */
-  public clamp_document(label: string, content: string): string {
+  public clamp_document(label: string, content: string): Clamped {
     return _clamp(content, this._budget.max_document_tokens, label);
   }
 
   /*
-   * (string, string) => ContextCut | null
-   * The cut clamp_document makes of a document, or null when the document fits.
+   * (string) => Clamped
+   * Clamp a live user turn to its token cap before it enters the prompt. The
+   * cut is returned beside the text.
    * Pure
    * Public
    */
-  public document_cut(label: string, content: string): ContextCut | null {
-    return _cut_of(content, this._budget.max_document_tokens, label);
-  }
-
-  /*
-   * (string) => string
-   * Clamp a live user turn to its token cap before it enters the prompt.
-   * Pure
-   * Public
-   */
-  public clamp_message(message: string): string {
+  public clamp_message(message: string): Clamped {
     return _clamp(message, this._budget.max_message_tokens, "message");
   }
 
   /*
-   * (Memory[], number?) => Memory[]
+   * (Memory[], number?) => Windowed
    * Window replayed history to a token budget. Keep the most recent turns within
    * both the message-count cap and the token budget.
    * Pure
@@ -173,28 +184,31 @@ class ContextAssembler {
    */
   public window_history(
       history: Memory[],
-      budget_tokens: number = this._budget.max_total_context_tokens): Memory[] {
+      budget_tokens: number = this._budget.max_total_context_tokens): Windowed {
     return this._window(history, budget_tokens, true);
   }
 
   /*
-   * (Memory[], number, boolean) => Memory[]
+   * (Memory[], number, boolean) => Windowed
    * Select the most recent turns that fit a token budget, dropping oldest first.
+   * What was left out is returned beside what was kept.
    * Pure
    * Private
    */
   private _window(
-      memories: Memory[], budget_tokens: number, force_recent: boolean): Memory[] {
+      memories: Memory[], budget_tokens: number, force_recent: boolean): Windowed {
     const by_count = memories.slice(-this._budget.max_history_messages);
-    if (0 === by_count.length) return [];
 
     const kept: Memory[] = [];
+    let cut: ContextCut | null = null;
     let total = 0;
     for (let i = by_count.length - 1; i >= 0; i--) {
       const turn = by_count[i];
       const tokens = _memory_tokens(turn);
       if (0 === kept.length && force_recent) {
-        kept.push(_clamp_memory(turn, budget_tokens, "history turn"));
+        const clamped = _clamp_memory(turn, budget_tokens, "history turn");
+        kept.push(clamped.memory);
+        cut = clamped.cut;
         total += Math.min(tokens, budget_tokens);
         continue;
       }
@@ -202,7 +216,7 @@ class ContextAssembler {
       total += tokens;
       kept.push(turn);
     }
-    return kept.reverse();
+    return { kept: kept.reverse(), cut, dropped: memories.length - kept.length };
   }
 
   /*
@@ -227,18 +241,17 @@ class ContextAssembler {
 
     let system = input.system_prompt;
     if (null !== project && null !== project.instructions) {
-      const max_tokens = this._budget.max_instructions_tokens;
-      found.push(_cut_of(project.instructions, max_tokens, "instructions"));
-      const clamped = _clamp(project.instructions, max_tokens, "instructions");
-      system = `${system}\n\n${_frame_instructions(clamped)}`;
+      const clamped =
+        _clamp(project.instructions, this._budget.max_instructions_tokens, "instructions");
+      found.push(clamped.cut);
+      system = `${system}\n\n${_frame_instructions(clamped.text)}`;
     }
     if (undefined !== input.document) {
       const { template, document, focus } = input.document;
-      const max_tokens = this._budget.max_document_tokens;
-      const rendered = render_document(template, document, focus);
-      found.push(_cut_of(rendered, max_tokens, "document"));
-      const clamped = _clamp(rendered, max_tokens, "document");
-      system = `${system}\n\n${_frame_document(template, clamped, focus)}`;
+      const clamped = _clamp(
+        render_document(template, document, focus), this._budget.max_document_tokens, "document");
+      found.push(clamped.cut);
+      system = `${system}\n\n${_frame_document(template, clamped.text, focus)}`;
     }
 
     const budget = this._budget.max_total_context_tokens;
@@ -247,30 +260,28 @@ class ContextAssembler {
     let live: Memory | undefined;
     let used = 0;
     if (undefined !== input.message) {
-      const max_tokens = this._budget.max_message_tokens;
-      found.push(_memory_cut(input.message, max_tokens, "message"));
-      live = _clamp_memory(input.message, max_tokens, "message");
+      const clamped =
+        _clamp_memory(input.message, this._budget.max_message_tokens, "message");
+      found.push(clamped.cut);
+      live = clamped.memory;
       used += _memory_tokens(live);
     }
 
-    // 2. This chat's recent history gets the remaining budget. Its most recent
-    // turn is always kept, shortened if it alone is over.
+    // 2. This chat's recent history gets the remaining budget
     const past = undefined !== input.history ? await input.history.load() : [];
-    const history_budget = Math.max(0, budget - used);
-    const history = this._window(past, history_budget, true);
-    const latest = past.at(-1);
-    if (undefined !== latest) found.push(_memory_cut(latest, history_budget, "history turn"));
-    used += history.reduce((sum, turn) => sum + _memory_tokens(turn), 0);
+    const history = this._window(past, Math.max(0, budget - used), true);
+    found.push(history.cut);
+    used += history.kept.reduce((sum, turn) => sum + _memory_tokens(turn), 0);
 
     // 3. Project memory gets only what is left
     const remembered = null !== project ? project.memory : [];
     const memory = this._window(remembered, Math.max(0, budget - used), false);
 
-    const messages: Memory[] = [...memory, ...history];
+    const messages: Memory[] = [...memory.kept, ...history.kept];
     if (undefined !== live) messages.push(live);
     const cuts: ContextCuts = {
       truncated: found.filter((cut): cut is ContextCut => null !== cut),
-      dropped_turns: (past.length - history.length) + (remembered.length - memory.length),
+      dropped_turns: history.dropped + memory.dropped,
     };
     return { system, messages, cuts };
   }
@@ -324,8 +335,9 @@ function _frame_focus(template: DocumentTemplate, focus: string): string {
 }
 
 /*
- * (string, number, string) => string
- * Truncate text to an estimated-token cap, appending a one-line notice when it was cut.
+ * (string, number, string) => Clamped
+ * Truncate text to an estimated-token cap, appending a one-line notice when it
+ * was cut. The cut is returned beside the text, so the two cannot disagree.
  *
  * TODO:[context] hard truncation is a deliberately simplistic strategy -- it
  * drops the tail of a document and the oldest turns of history outright. Later
@@ -334,50 +346,31 @@ function _frame_focus(template: DocumentTemplate, focus: string): string {
  * Pure
  * Private
  */
-function _clamp(text: string, max_tokens: number, label: string): string {
-  if (estimate_tokens(text) <= max_tokens) return text;
-  const max_chars = max_tokens * DEFAULT_CHARS_PER_TOKEN;
-  return text.slice(0, max_chars) +
-    `\n\n[…truncated: ${label} exceeded ${max_tokens} tokens…]`;
-}
-
-/*
- * (string, number, string) => ContextCut | null
- * The cut _clamp makes of a text, or null when the text fits.
- * Pure
- * Private
- */
-function _cut_of(text: string, max_tokens: number, part: string): ContextCut | null {
+function _clamp(text: string, max_tokens: number, label: string): Clamped {
   const tokens = estimate_tokens(text);
-  if (tokens <= max_tokens) return null;
-  return { part, tokens, max_tokens };
+  if (tokens <= max_tokens) return { text, cut: null };
+  const max_chars = max_tokens * DEFAULT_CHARS_PER_TOKEN;
+  return {
+    text: text.slice(0, max_chars) +
+      `\n\n[…truncated: ${label} exceeded ${max_tokens} tokens…]`,
+    cut: { part: label, tokens, max_tokens },
+  };
 }
 
 /*
- * (Memory, number, string) => ContextCut | null
- * The cut _clamp_memory makes of a memory, or null when it makes none. Only
- * string content is ever shortened.
- * Pure
- * Private
- */
-function _memory_cut(memory: Memory, max_tokens: number, part: string): ContextCut | null {
-  if ("string" !== typeof memory.content) return null;
-  return _cut_of(memory.content, max_tokens, part);
-}
-
-/*
- * (Memory, number, string) => Memory
+ * (Memory, number, string) => ClampedMemory
  * Clamp a memory's content to a token cap. String content is clamped in a fresh
  * memory; structured block content is left intact until token-aware measurement
- * of blocks lands.
+ * of blocks lands. The cut is returned beside the memory.
  * Pure
  * Private
  */
-function _clamp_memory(memory: Memory, max_tokens: number, label: string): Memory {
+function _clamp_memory(memory: Memory, max_tokens: number, label: string): ClampedMemory {
   if ("string" === typeof memory.content) {
-    return { ...memory, content: _clamp(memory.content, max_tokens, label) };
+    const { text, cut } = _clamp(memory.content, max_tokens, label);
+    return { memory: { ...memory, content: text }, cut };
   }
-  return memory;
+  return { memory, cut: null };
 }
 
 /*
