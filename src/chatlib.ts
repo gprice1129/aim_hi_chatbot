@@ -53,10 +53,16 @@ export {
 
 export {
   BotFailure,
+  bot_error_log_fields,
 } from "#core/result.js";
 
 export type {
+  BotError,
   BotReply,
+  ProviderUnavailable,
+  IncompleteReply,
+  ToolLimitReached,
+  ReplyCancelled,
 } from "#core/result.js";
 
 export type {

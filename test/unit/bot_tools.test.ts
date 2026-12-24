@@ -151,39 +151,40 @@ describe("Chatbot tool loop", () => {
       replies: Array.from({ length: 10 },
         () => ({ calls: [{ name: "kg_search", input: { q: "again" } }] })),
     });
-    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]), max_tool_rounds: 2 });
+    const max_tool_rounds = 2;
+    const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([tool]), max_tool_rounds });
 
     const reply = await bot.gen_reply({});
 
-    assert.deepEqual(reply, { ok: false, error: { failure: BotFailure.TOOL_LIMIT } });
+    assert.deepEqual(
+      reply, { ok: false, error: { failure: BotFailure.TOOL_LIMIT, rounds: max_tool_rounds } });
+    assert.equal(bot.tool_rounds().length, max_tool_rounds);
     // Two rounds executed, and the third request is what trips the cap.
     assert.equal(tool.seen.length, 2);
     assert.equal(model.calls().length, 3);
   });
 
-  it("treats a tool request naming no tools as an incomplete turn", async () => {
+  it("treats a turn that asks for tools but lists none as incomplete", async () => {
     const model = new MockModel({ replies: [{ calls: [] }] });
     const bot = new Chatbot({ model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]) });
 
     const reply = await bot.gen_reply({});
 
-    // Replaying it would ask the same question forever.
-    assert.deepEqual(reply, { ok: false, error: { failure: BotFailure.INCOMPLETE } });
+    // The bot has nothing to run. Sending the turn back would get the same
+    // empty request again.
+    assert.deepEqual(
+      reply, { ok: false, error: { failure: BotFailure.INCOMPLETE, stop_reason: "tool_use" } });
     assert.equal(model.calls().length, 1);
   });
 
-  it("reports why the model stopped when a turn is incomplete", async () => {
+  it("leaves an incomplete turn for its host to report", async () => {
     const { logger, events } = recording_logger();
     const model = new MockModel({ replies: [{ calls: [] }] });
     const bot = new Chatbot({ model, logger, tools: new ToolRegistry([recorder("kg_search")]) });
 
     await bot.gen_reply({});
 
-    assert.deepEqual(events.at(-1), {
-      level: LogLevel.ERROR,
-      message: "model reply incomplete",
-      fields: { stop_reason: "tool_use" },
-    });
+    assert.deepEqual(events.map((event) => event.message), ["model usage"]);
   });
 
   it("reports token usage once for each model call", async () => {
@@ -248,7 +249,8 @@ describe("Chatbot tool loop", () => {
     assert.deepEqual(bot.tool_rounds(), []);
   });
 
-  it("classifies a provider error during a tool loop as unavailable", async () => {
+  it("classifies a provider error during a tool loop as unavailable, and hands over what was thrown", async () => {
+    const thrown = new Error("429 rate limited");
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_search", input: { q: "x" } }] }],
     });
@@ -261,7 +263,7 @@ describe("Chatbot tool loop", () => {
       msg_to_memory: model.msg_to_memory.bind(model),
       tool_results_to_memory: model.tool_results_to_memory.bind(model),
       gen_message: async (memories: Memory[], opts: any) => {
-        if (memories.length > 0) throw new Error("429 rate limited");
+        if (memories.length > 0) throw thrown;
         return model.gen_message(memories, opts);
       },
     };
@@ -269,8 +271,8 @@ describe("Chatbot tool loop", () => {
 
     const reply = await bot.gen_reply({});
 
-    assert.equal(reply.ok, false);
-    assert.equal(reply.ok ? null : reply.error.failure, BotFailure.UNAVAILABLE);
+    assert.ok(!reply.ok && BotFailure.UNAVAILABLE === reply.error.failure);
+    assert.equal(reply.error.cause, thrown);
   });
 
   it("streams text and announces each tool round before running it", async () => {
@@ -429,7 +431,7 @@ describe("Chatbot tool loop", () => {
 
     const reply = await bot.gen_reply({ stream: { on_event: () => {}, abort_signal: controller.signal } });
 
-    assert.equal(reply.ok ? null : reply.error.failure, BotFailure.CANCELLED);
-    assert.match(String(reply.ok ? "" : reply.error.cause), /upstream 503/);
+    assert.ok(!reply.ok && BotFailure.CANCELLED === reply.error.failure);
+    assert.match(String(reply.error.cause), /upstream 503/);
   });
 });

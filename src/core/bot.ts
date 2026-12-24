@@ -187,7 +187,7 @@ class Chatbot {
    * It returns only on a turn that stopped to reply or on the round cap.
    * A stream is honoured as ReplyStream describes.
    * Side Effect: network calls to the model; runs tools; mutates memory state;
-   * logs each model call's token usage and a turn it could not use
+   * logs each model call's token usage
    * Public
    */
   public async gen_reply(opts: ModelOpts): Promise<BotReply> {
@@ -223,7 +223,7 @@ class Chatbot {
       const calls = this._model.extract_tool_calls(msg);
       if (0 === calls.length) return this._incomplete_reply(msg);
       if (round >= this._max_tool_rounds) {
-        return { ok: false, error: { failure: BotFailure.TOOL_LIMIT } };
+        return { ok: false, error: { failure: BotFailure.TOOL_LIMIT, rounds: round } };
       }
 
       stream?.on_event({ type: "tool_calls", calls: calls.map(_summary) });
@@ -258,13 +258,16 @@ class Chatbot {
 
   /*
    * (ModelMessage) => BotReply
-   * The failure for a turn that holds nothing usable.
-   * Side Effect: logs why the model stopped
+   * The failure for a turn that holds nothing usable, with why the model
+   * stopped.
+   * Pure
    * Private
    */
   private _incomplete_reply(msg: ModelMessage): BotReply {
-    this._logger.error("model reply incomplete", { stop_reason: msg.stop_reason });
-    return { ok: false, error: { failure: BotFailure.INCOMPLETE } };
+    return {
+      ok: false,
+      error: { failure: BotFailure.INCOMPLETE, stop_reason: msg.stop_reason },
+    };
   }
 }
 
