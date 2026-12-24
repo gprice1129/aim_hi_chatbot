@@ -7,7 +7,7 @@ export {
 
 import { Chatbot, type ChatbotMode } from "#core/bot.js";
 import type { ReplyStream } from "#core/stream.js";
-import { ContextAssembler } from "#core/context.js";
+import { ContextAssembler, type ContextCut, type ContextCuts } from "#core/context.js";
 import type { Model } from "#core/model.js";
 import type { BotReply } from "#core/result.js";
 import { compose_prompt, type PromptNode } from "#prompts/prompt_tree.js";
@@ -24,6 +24,7 @@ class GrantReviewer {
   private _bot: Chatbot
   private _assembler: ContextAssembler;
   private _context: string | null;
+  private _cuts: ContextCuts = { truncated: [], dropped_turns: 0 };
   constructor(bot: Chatbot, assembler: ContextAssembler) {
     this._bot = bot;
     this._assembler = assembler;
@@ -51,7 +52,23 @@ class GrantReviewer {
       .replace(/{rfaContent}/g, this._assembler.clamp_document("rfa", content.rfa))
       .replace(/{proposalContent}/g, this._assembler.clamp_document("proposal", content.proposal ?? ""))
       .replace(/{aimsContent}/g, this._assembler.clamp_document("aims", content.aims ?? ""));
+    const found = [
+      this._assembler.document_cut("rfa", content.rfa),
+      this._assembler.document_cut("proposal", content.proposal ?? ""),
+      this._assembler.document_cut("aims", content.aims ?? ""),
+    ];
+    this._cuts = {
+      truncated: found.filter((cut): cut is ContextCut => null !== cut),
+      dropped_turns: 0,
+    };
     return true;
+  }
+
+  // Which of the documents last set were shortened to fit the budget. A review
+  // replays no history, so it never drops a turn. A copy, so the caller cannot
+  // alter the record.
+  context_cuts(): ContextCuts {
+    return structuredClone(this._cuts);
   }
 
   async review(stream?: ReplyStream): Promise<BotReply> {

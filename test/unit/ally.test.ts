@@ -6,6 +6,7 @@ import { MockModel } from "#model/mock.js";
 import { ToolRegistry } from "#core/tool.js";
 import type { Tool } from "#core/tool.js";
 import type { Memory } from "#core/memory.js";
+import { DEFAULT_CONTEXT_BUDGET } from "#core/context.js";
 import type { DocumentContext, HistorySource, ProjectContextSource } from "#core/context.js";
 import { UpdateSectionTool } from "#tools/document.js";
 import { DocumentAuthor, default_logger, empty_document, type DocumentTemplate } from "common";
@@ -97,6 +98,28 @@ describe("Ally.respond (via MockModel)", () => {
 
     assert.equal(ally.trace().rounds, 1);
     assert.deepEqual(ally.trace().tool_calls, []);
+  });
+
+  it("reports no cuts before it has responded, nor when everything fits", async () => {
+    const ally = make_ally(new MockModel({ reply: "ok" }), ALLY_PROMPTS, default_logger());
+    assert.deepEqual(ally.context_cuts(), { truncated: [], dropped_turns: 0 });
+
+    await ally.respond(history_of(), no_project(), "hello");
+
+    assert.deepEqual(ally.context_cuts(), { truncated: [], dropped_turns: 0 });
+  });
+
+  it("reports what its last respond cut from the context", async () => {
+    const ally = make_ally(new MockModel({ reply: "ok" }), ALLY_PROMPTS, default_logger());
+    const long_message = "x".repeat(4 * (DEFAULT_CONTEXT_BUDGET.max_message_tokens + 1));
+
+    await ally.respond(history_of(), no_project(), long_message);
+
+    assert.deepEqual(ally.context_cuts().truncated, [{
+      part: "message",
+      tokens: DEFAULT_CONTEXT_BUDGET.max_message_tokens + 1,
+      max_tokens: DEFAULT_CONTEXT_BUDGET.max_message_tokens,
+    }]);
   });
 
   it("offers no tools when given none", async () => {

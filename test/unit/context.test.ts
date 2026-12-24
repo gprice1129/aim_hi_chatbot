@@ -415,6 +415,89 @@ function with_document(before: string, rendered: string): string {
   ].join("\n");
 }
 
+describe("ContextAssembler.assemble reports what it cut", () => {
+  it("reports no cuts when everything fits", async () => {
+    const out = await new ContextAssembler(BUDGET).assemble({
+      system_prompt: "BASE",
+      history: history_of(user("aaaa"), assistant("bbbb")),
+      project: project_of({ instructions: "be brief", memory: [] }),
+      message: user("cccc"),
+    });
+    assert.deepEqual(out.cuts, { truncated: [], dropped_turns: 0 });
+  });
+
+  it("reports a shortened message with its size and its cap", async () => {
+    const out = await new ContextAssembler(BUDGET).assemble({
+      system_prompt: "BASE",
+      message: user("x".repeat(20)), // 5 tokens > max_message_tokens (3)
+    });
+    assert.deepEqual(out.cuts.truncated, [{ part: "message", tokens: 5, max_tokens: 3 }]);
+  });
+
+  it("reports shortened project instructions", async () => {
+    const out = await new ContextAssembler(BUDGET).assemble({
+      system_prompt: "BASE",
+      project: project_of({ instructions: "i".repeat(40), memory: [] }),
+    });
+    assert.deepEqual(
+      out.cuts.truncated, [{ part: "instructions", tokens: 10, max_tokens: 3 }]);
+  });
+
+  it("reports a shortened document by its rendered size", async () => {
+    const document = document_of("z".repeat(200));
+    const rendered = render_document(document.template, document.document);
+    const out = await new ContextAssembler({ max_document_tokens: 8 }).assemble({
+      system_prompt: "BASE",
+      document,
+    });
+    assert.deepEqual(out.cuts.truncated, [
+      { part: "document", tokens: estimate_tokens(rendered), max_tokens: 8 },
+    ]);
+  });
+
+  it("reports the latest history turn when it alone is over what the live turn left", async () => {
+    const out = await new ContextAssembler(BUDGET).assemble({
+      system_prompt: "BASE",
+      history: history_of(user("h".repeat(32))), // 8 tokens > 6 - 3 left
+      message: user("x".repeat(12)),             // 3 tokens
+    });
+    assert.deepEqual(
+      out.cuts.truncated, [{ part: "history turn", tokens: 8, max_tokens: 3 }]);
+    assert.equal(out.cuts.dropped_turns, 0);
+  });
+
+  it("counts the history turns left out over the count cap", async () => {
+    const turns = ["a", "b", "c", "d", "e"].map((text) => user(text));
+    const out = await new ContextAssembler(BUDGET).assemble({
+      system_prompt: "BASE",
+      history: history_of(...turns), // max_history_messages is 3
+    });
+    assert.equal(out.messages.length, 3);
+    assert.deepEqual(out.cuts, { truncated: [], dropped_turns: 2 });
+  });
+
+  it("counts project memory left out when the budget is full", async () => {
+    const out = await new ContextAssembler(BUDGET).assemble({
+      system_prompt: "BASE",
+      history: history_of(user("h".repeat(24))), // fills all 6 tokens
+      project: project_of({ instructions: null, memory: [user("mmmm"), user("nnnn")] }),
+    });
+    assert.deepEqual(out.cuts, { truncated: [], dropped_turns: 2 });
+  });
+});
+
+describe("ContextAssembler.document_cut", () => {
+  it("is null for a document that fits", () => {
+    assert.equal(new ContextAssembler(BUDGET).document_cut("rfa", "x".repeat(12)), null);
+  });
+
+  it("names the document and gives its size and its cap when it is over", () => {
+    assert.deepEqual(
+      new ContextAssembler(BUDGET).document_cut("rfa", "x".repeat(20)),
+      { part: "rfa", tokens: 5, max_tokens: 3 });
+  });
+});
+
 describe("ContextAssembler.assemble with a document", () => {
   it("says which section the user is working on, and renders around it", async () => {
     const ctx = { ...document_of("1. Measure X"), focus: "aims" };

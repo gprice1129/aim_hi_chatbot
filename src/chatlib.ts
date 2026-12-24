@@ -111,4 +111,6 @@ export type {
   ProjectContextSource,
   ProjectContext,
   DocumentContext,
+  ContextCut,
+  ContextCuts,
 } from "#core/context.js";

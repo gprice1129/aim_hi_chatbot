@@ -7,7 +7,12 @@ export {
 import { Chatbot } from "#core/bot.js";
 import type { ReplyStream, ToolRound } from "#core/stream.js";
 import { ContextAssembler } from "#core/context.js";
-import type { DocumentContext, HistorySource, ProjectContextSource } from "#core/context.js";
+import type {
+  ContextCuts,
+  DocumentContext,
+  HistorySource,
+  ProjectContextSource,
+} from "#core/context.js";
 import type { Model } from "#core/model.js";
 import type { ToolRegistry } from "#core/tool.js";
 import type { BotReply } from "#core/result.js";
@@ -32,6 +37,7 @@ class Ally {
   private _system_prompt: string;
   private _opener: string | null;
   private _document: DocumentContext | null;
+  private _cuts: ContextCuts = { truncated: [], dropped_turns: 0 };
 
   constructor(
       bot: Chatbot,
@@ -63,13 +69,14 @@ class Ally {
     if (null === turn) {
       throw new Error("Ally was asked to open the conversation, but its prompt declares no opening turn");
     }
-    const { system, messages } = await this._assembler.assemble({
+    const { system, messages, cuts } = await this._assembler.assemble({
       system_prompt: this._system_prompt,
       history,
       project,
       document: this._document ?? undefined,
       message: this._bot.str_to_memory(turn),
     });
+    this._cuts = cuts;
     for (const turn of messages) {
       this._bot.add_memory(turn);
     }
@@ -84,6 +91,12 @@ class Ally {
   // The tool rounds behind the most recent respond, as a caller may show them.
   tool_rounds(): ToolRound[] {
     return this._bot.tool_rounds();
+  }
+
+  // What the most recent respond left out of its context to fit the budget.
+  // Empty before the first. A copy, so the caller cannot alter the record.
+  context_cuts(): ContextCuts {
+    return structuredClone(this._cuts);
   }
 }
 

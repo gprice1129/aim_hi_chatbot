@@ -10,6 +10,8 @@ export type {
   DocumentContext,
   AssembleInput,
   AssembledContext,
+  ContextCut,
+  ContextCuts,
 }
 
 import * as assert from "node:assert";
@@ -89,10 +91,34 @@ interface AssembleInput {
   message?: Memory;
 }
 
-// The model-ready result of assembly
+// One part of a context that was shortened to fit its cap.
+interface ContextCut {
+  // Which part: "message", "instructions", "document", "history turn", or the
+  // label a document was given.
+  part: string;
+  // Its estimated size before it was shortened.
+  tokens: number;
+  max_tokens: number;
+}
+
+// TODO:[context] work out how every bot should record and report its cuts.
+// Ally and GrantReviewer each keep their own record today, though any bot can
+// cut. Moving the assembler and the record into Chatbot is one option; look
+// for a better one.
+// What was left out of a context to fit its budget. A bot hands this to its
+// host, which decides who is told.
+interface ContextCuts {
+  truncated: ContextCut[];
+  // Turns of history and of project memory left out whole. A long chat drops
+  // its oldest turns on every reply.
+  dropped_turns: number;
+}
+
+// The model-ready result of assembly, with what was left out to make it fit
 interface AssembledContext {
   system: string;
   messages: Memory[];
+  cuts: ContextCuts;
 }
 
 class ContextAssembler {
@@ -116,6 +142,16 @@ class ContextAssembler {
    */
   public clamp_document(label: string, content: string): string {
     return _clamp(content, this._budget.max_document_tokens, label);
+  }
+
+  /*
+   * (string, string) => ContextCut | null
+   * The cut clamp_document makes of a document, or null when the document fits.
+   * Pure
+   * Public
+   */
+  public document_cut(label: string, content: string): ContextCut | null {
+    return _cut_of(content, this._budget.max_document_tokens, label);
   }
 
   /*
@@ -180,22 +216,28 @@ class ContextAssembler {
    *
    * The system prompt is the base prompt, then the project instructions, then
    * the document, which changes most often and so comes last.
+   *
+   * What did not fit is reported beside the context, not logged.
    * Side Effect: awaits source I/O
    * Public
    */
   public async assemble(input: AssembleInput): Promise<AssembledContext> {
     const project = input.project ? await input.project.load() : null;
+    const found: (ContextCut | null)[] = [];
 
     let system = input.system_prompt;
     if (null !== project && null !== project.instructions) {
-      const clamped =
-        _clamp(project.instructions, this._budget.max_instructions_tokens, "instructions");
+      const max_tokens = this._budget.max_instructions_tokens;
+      found.push(_cut_of(project.instructions, max_tokens, "instructions"));
+      const clamped = _clamp(project.instructions, max_tokens, "instructions");
       system = `${system}\n\n${_frame_instructions(clamped)}`;
     }
     if (undefined !== input.document) {
       const { template, document, focus } = input.document;
-      const clamped = _clamp(
-        render_document(template, document, focus), this._budget.max_document_tokens, "document");
+      const max_tokens = this._budget.max_document_tokens;
+      const rendered = render_document(template, document, focus);
+      found.push(_cut_of(rendered, max_tokens, "document"));
+      const clamped = _clamp(rendered, max_tokens, "document");
       system = `${system}\n\n${_frame_document(template, clamped, focus)}`;
     }
 
@@ -205,24 +247,32 @@ class ContextAssembler {
     let live: Memory | undefined;
     let used = 0;
     if (undefined !== input.message) {
-      live = _clamp_memory(input.message, this._budget.max_message_tokens, "message");
+      const max_tokens = this._budget.max_message_tokens;
+      found.push(_memory_cut(input.message, max_tokens, "message"));
+      live = _clamp_memory(input.message, max_tokens, "message");
       used += _memory_tokens(live);
     }
 
-    // 2. This chat's recent history gets the remaining budget
-    const history = undefined !== input.history
-      ? this._window(await input.history.load(), Math.max(0, budget - used), true)
-      : [];
+    // 2. This chat's recent history gets the remaining budget. Its most recent
+    // turn is always kept, shortened if it alone is over.
+    const past = undefined !== input.history ? await input.history.load() : [];
+    const history_budget = Math.max(0, budget - used);
+    const history = this._window(past, history_budget, true);
+    const latest = past.at(-1);
+    if (undefined !== latest) found.push(_memory_cut(latest, history_budget, "history turn"));
     used += history.reduce((sum, turn) => sum + _memory_tokens(turn), 0);
 
     // 3. Project memory gets only what is left
-    const memory = (null !== project && project.memory.length > 0)
-      ? this._window(project.memory, Math.max(0, budget - used), false)
-      : [];
+    const remembered = null !== project ? project.memory : [];
+    const memory = this._window(remembered, Math.max(0, budget - used), false);
 
     const messages: Memory[] = [...memory, ...history];
     if (undefined !== live) messages.push(live);
-    return { system, messages };
+    const cuts: ContextCuts = {
+      truncated: found.filter((cut): cut is ContextCut => null !== cut),
+      dropped_turns: (past.length - history.length) + (remembered.length - memory.length),
+    };
+    return { system, messages, cuts };
   }
 }
 
@@ -289,6 +339,30 @@ function _clamp(text: string, max_tokens: number, label: string): string {
   const max_chars = max_tokens * DEFAULT_CHARS_PER_TOKEN;
   return text.slice(0, max_chars) +
     `\n\n[…truncated: ${label} exceeded ${max_tokens} tokens…]`;
+}
+
+/*
+ * (string, number, string) => ContextCut | null
+ * The cut _clamp makes of a text, or null when the text fits.
+ * Pure
+ * Private
+ */
+function _cut_of(text: string, max_tokens: number, part: string): ContextCut | null {
+  const tokens = estimate_tokens(text);
+  if (tokens <= max_tokens) return null;
+  return { part, tokens, max_tokens };
+}
+
+/*
+ * (Memory, number, string) => ContextCut | null
+ * The cut _clamp_memory makes of a memory, or null when it makes none. Only
+ * string content is ever shortened.
+ * Pure
+ * Private
+ */
+function _memory_cut(memory: Memory, max_tokens: number, part: string): ContextCut | null {
+  if ("string" !== typeof memory.content) return null;
+  return _cut_of(memory.content, max_tokens, part);
 }
 
 /*
