@@ -1,6 +1,7 @@
 export {
   ToolParamType,
   ToolRegistry,
+  tool_failure_log_fields,
 }
 export type {
   ToolParam,
@@ -9,10 +10,11 @@ export type {
   ToolCall,
   ToolOutcome,
   ToolResult,
+  ToolFailure,
   Tool,
 }
 
-import { unless_aborted, type Result } from "common";
+import { unless_aborted, type LogFields, type Result } from "common";
 
 /*
  * Main Concept
@@ -94,7 +96,9 @@ class ToolRegistry {
    *
    * (ToolCall) => ToolResult
    * An unknown name or a tool that throws both become a failed ToolResult so a
-   * bad call costs the model a turn rather than ending the conversation.
+   * bad call costs the model a turn rather than ending the conversation. The
+   * result of a tool that threw also carries what it threw, for the caller to
+   * report.
    * Side Effect: runs the tool, which may perform I/O
    * Public
    */
@@ -116,7 +120,8 @@ class ToolRegistry {
       return {
         id: call.id,
         ok: false,
-        error: `Tool '${call.name}' failed: ${reason}`
+        error: `Tool '${call.name}' failed: ${reason}`,
+        thrown: err,
       };
     }
   }
@@ -153,8 +158,36 @@ interface ToolCall {
 
 /*
  * Idea: A ToolOutcome tagged with the call it answers.
+ *
+ * `thrown` is set only when the tool threw, and holds what it threw. The model
+ * reads the outcome alone.
  */
-type ToolResult = ToolOutcome & { id: string };
+type ToolResult = ToolOutcome & { id: string; thrown?: unknown };
+
+/*
+ * Idea: A tool that threw during a reply, with what it threw, for the bot's
+ * host to report.
+ *
+ * `round` is the tool round it ran in, counted from zero.
+ */
+interface ToolFailure {
+  tool: string;
+  round: number;
+  thrown: unknown;
+}
+
+/*
+ * Idea: A tool that threw as the fields of one log event, for the host that
+ * reports it.
+ *
+ * (ToolFailure) => LogFields
+ * The host chooses the event's message and level.
+ * Pure
+ * Public
+ */
+function tool_failure_log_fields(failure: ToolFailure): LogFields {
+  return { tool: failure.tool, round: failure.round, err: failure.thrown };
+}
 
 /*
  * Idea: A capability a model may request.

@@ -14,7 +14,7 @@ import type {
   ProjectContextSource,
 } from "#core/context.js";
 import type { Model } from "#core/model.js";
-import type { ToolRegistry } from "#core/tool.js";
+import type { ToolFailure, ToolRegistry } from "#core/tool.js";
 import type { BotReply } from "#core/result.js";
 import type { BotTrace } from "#core/trace.js";
 import { compose_prompt, type PromptNode } from "#prompts/prompt_tree.js";
@@ -91,6 +91,12 @@ class Ally {
   // The tool rounds behind the most recent respond, as a caller may show them.
   tool_rounds(): ToolRound[] {
     return this._bot.tool_rounds();
+  }
+
+  // The tools that threw during the most recent respond, for the caller to
+  // report. Ally does not log them.
+  tool_failures(): ToolFailure[] {
+    return this._bot.tool_failures();
   }
 
   // What the most recent respond left out of its context to fit the budget.

@@ -90,6 +90,17 @@ describe("Ally.respond (via MockModel)", () => {
     assert.deepEqual(mock.calls()[0].opts.tools?.map((t) => t.name), ["kg_search"]);
   });
 
+  it("exposes the tools that threw during its last respond", async () => {
+    const thrown = new Error("disk on fire");
+    const boom: Tool = { ...tool_named("boom"), async run() { throw thrown; } };
+    const mock = new MockModel({ replies: [{ calls: [{ name: "boom", input: {} }] }, "ok"] });
+    const ally = make_ally(mock, ALLY_PROMPTS, default_logger(), new ToolRegistry([boom]));
+
+    await ally.respond(history_of(), no_project(), "hello");
+
+    assert.deepEqual(ally.tool_failures(), [{ tool: "boom", round: 0, thrown }]);
+  });
+
   it("exposes the trace of its last respond", async () => {
     const mock = new MockModel({ reply: "ok" });
     const ally = make_ally(mock, ALLY_PROMPTS, default_logger());

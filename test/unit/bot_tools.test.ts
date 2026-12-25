@@ -187,6 +187,78 @@ describe("Chatbot tool loop", () => {
     assert.deepEqual(events.map((event) => event.message), ["model usage"]);
   });
 
+  it("hands its host a tool that threw, with what it threw, logs nothing of it, and carries on to a reply", async () => {
+    const { logger, events } = recording_logger();
+    const thrown = new Error("disk on fire");
+    const boom: Tool = {
+      ...recorder("boom"),
+      async run(): Promise<ToolOutcome> { throw thrown; },
+    };
+    const model = new MockModel({
+      replies: [{ calls: [{ name: "boom", input: { q: "x" } }] }, "Done."],
+    });
+    const bot = new Chatbot({ model, logger, tools: new ToolRegistry([boom]) });
+
+    const reply = await bot.gen_reply({});
+
+    assert.deepEqual(reply, { ok: true, value: ["Done."] });
+    assert.deepEqual(bot.tool_failures(), [{ tool: "boom", round: 0, thrown }]);
+    assert.equal(bot.tool_failures()[0].thrown, thrown);
+    assert.deepEqual(events.map((event) => event.message), ["model usage", "model usage"]);
+  });
+
+  it("has no tool failures before a reply, nor after one whose tools all ran", async () => {
+    const model = new MockModel({
+      replies: [{ calls: [{ name: "kg_search", input: { q: "x" } }] }, "Done."],
+    });
+    const bot = new Chatbot({
+      model, logger: default_logger(), tools: new ToolRegistry([recorder("kg_search")]),
+    });
+    assert.deepEqual(bot.tool_failures(), []);
+
+    await bot.gen_reply({});
+
+    assert.deepEqual(bot.tool_failures(), []);
+  });
+
+  it("logs a call its tool refused at debug, and hands the host nothing", async () => {
+    const { logger, events } = recording_logger();
+    const refuses: Tool = {
+      ...recorder("refuses"),
+      async run(): Promise<ToolOutcome> { return { ok: false, error: "no such node" }; },
+    };
+    const model = new MockModel({
+      replies: [{ calls: [{ name: "refuses", input: { q: "x" } }] }, "Done."],
+    });
+    const bot = new Chatbot({ model, logger, tools: new ToolRegistry([refuses]) });
+
+    await bot.gen_reply({});
+
+    assert.deepEqual(events.filter((event) => "tool call rejected" === event.message), [{
+      level: LogLevel.DEBUG,
+      message: "tool call rejected",
+      fields: { tool: "refuses", round: 0, reason: "no such node" },
+    }]);
+    assert.deepEqual(bot.tool_failures(), []);
+  });
+
+  it("logs a call to a tool that does not exist at debug, and hands the host nothing", async () => {
+    const { logger, events } = recording_logger();
+    const model = new MockModel({
+      replies: [{ calls: [{ name: "invented", input: {} }] }, "Done."],
+    });
+    const bot = new Chatbot({ model, logger, tools: new ToolRegistry([recorder("kg_search")]) });
+
+    await bot.gen_reply({});
+
+    const rejected = events.filter((event) => "tool call rejected" === event.message);
+    assert.equal(rejected.length, 1);
+    assert.equal(rejected[0].level, LogLevel.DEBUG);
+    assert.equal(rejected[0].fields.tool, "invented");
+    assert.match(String(rejected[0].fields.reason), /Unknown tool 'invented'/);
+    assert.deepEqual(bot.tool_failures(), []);
+  });
+
   it("reports token usage once for each model call", async () => {
     const { logger, events } = recording_logger();
     const model = new MockModel({

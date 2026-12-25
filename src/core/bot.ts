@@ -12,7 +12,12 @@ import {
 import type { ToolCallSummary, ToolRound } from "#core/stream.js";
 import { Memory } from "#core/memory.js";
 import { BotFailure, type BotReply } from "#core/result.js";
-import { ToolRegistry, type ToolCall } from "#core/tool.js";
+import {
+  ToolRegistry,
+  type ToolCall,
+  type ToolFailure,
+  type ToolResult,
+} from "#core/tool.js";
 import {
   empty_trace,
   note_model_call,
@@ -54,6 +59,7 @@ class Chatbot {
   private _max_tool_rounds: number;
   private _last_trace: BotTrace;
   private _last_tool_rounds: ToolRound[];
+  private _last_tool_failures: ToolFailure[];
 
   constructor(opts: ChatbotOpts) {
     this._model = opts.model;
@@ -65,6 +71,7 @@ class Chatbot {
     this._max_tool_rounds = opts.max_tool_rounds ?? DEFAULT_MAX_TOOL_ROUNDS;
     this._last_trace = empty_trace();
     this._last_tool_rounds = [];
+    this._last_tool_failures = [];
   }
 
   /*
@@ -180,6 +187,19 @@ class Chatbot {
   }
 
   /*
+   * (void) => ToolFailure[]
+   * The tools that threw during the most recent gen_reply, in order. Empty
+   * before the first. The bot tells the model and carries on, and does not log
+   * them: the host supplies the tools, so it is handed what they threw. A copy
+   * of the list; what was thrown is not copied.
+   * Pure
+   * Public
+   */
+  public tool_failures(): ToolFailure[] {
+    return [...this._last_tool_failures];
+  }
+
+  /*
    * (ModelOpts) => BotReply
    * Generate a message and return a usable reply or a classified failure.
    *
@@ -187,7 +207,7 @@ class Chatbot {
    * It returns only on a turn that stopped to reply or on the round cap.
    * A stream is honoured as ReplyStream describes.
    * Side Effect: network calls to the model; runs tools; mutates memory state;
-   * logs each model call's token usage
+   * logs each model call's token usage and each tool call that was rejected
    * Public
    */
   public async gen_reply(opts: ModelOpts): Promise<BotReply> {
@@ -201,6 +221,8 @@ class Chatbot {
     this._last_trace = trace;
     const tool_rounds: ToolRound[] = [];
     this._last_tool_rounds = tool_rounds;
+    const tool_failures: ToolFailure[] = [];
+    this._last_tool_failures = tool_failures;
 
     for (let round = 0; ; round++) {
       let msg: ModelMessage;
@@ -237,6 +259,8 @@ class Chatbot {
         }
         throw err;
       }
+      tool_failures.push(..._thrown_tools(calls, results, round));
+      this._log_rejected_calls(calls, results, round);
       note_tool_results(trace, round, calls, results);
       const tool_round: ToolRound = {
         text: _preface(msg),
@@ -269,6 +293,41 @@ class Chatbot {
       error: { failure: BotFailure.INCOMPLETE, stop_reason: msg.stop_reason },
     };
   }
+
+  /*
+   * (ToolCall[], ToolResult[], number) => void
+   * Log each call that was rejected: a tool returned a failure, or no tool has
+   * the name. The model is told and may correct the call, so a host has nothing
+   * to act on. A tool that threw is not logged here: it goes to the host. Calls
+   * and results correspond by position, as run_all guarantees.
+   * Side Effect: logs
+   * Private
+   */
+  private _log_rejected_calls(calls: ToolCall[], results: ToolResult[], round: number): void {
+    for (let i = 0; i < calls.length; i++) {
+      const result = results[i];
+      if (result.ok || undefined !== result.thrown) continue;
+      this._logger.debug(
+        "tool call rejected", { tool: calls[i].name, round, reason: result.error });
+    }
+  }
+}
+
+/*
+ * (ToolCall[], ToolResult[], number) => ToolFailure[]
+ * The tools that threw in one round, each with what it threw. Calls and
+ * results correspond by position, as run_all guarantees.
+ * Pure
+ * Private
+ */
+function _thrown_tools(calls: ToolCall[], results: ToolResult[], round: number): ToolFailure[] {
+  const failures: ToolFailure[] = [];
+  for (let i = 0; i < calls.length; i++) {
+    const result = results[i];
+    if (undefined === result.thrown) continue;
+    failures.push({ tool: calls[i].name, round, thrown: result.thrown });
+  }
+  return failures;
 }
 
 /*

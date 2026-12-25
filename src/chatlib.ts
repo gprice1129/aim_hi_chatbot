@@ -37,6 +37,11 @@ export type {
 
 export {
   ToolRegistry,
+  tool_failure_log_fields,
+} from "#core/tool.js";
+
+export type {
+  ToolFailure,
 } from "#core/tool.js";
 
 export {

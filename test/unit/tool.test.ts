@@ -1,7 +1,7 @@
 import { describe, it } from "node:test";
 import * as assert from "node:assert/strict";
 
-import { ToolRegistry, ToolParamType } from "#core/tool.js";
+import { ToolRegistry, ToolParamType, tool_failure_log_fields } from "#core/tool.js";
 import type { Tool, ToolInput, ToolOutcome } from "#core/tool.js";
 
 function stub(
@@ -52,13 +52,25 @@ describe("ToolRegistry", () => {
     assert.match(result.ok ? "" : result.error, /kg_search, kg_get/);
   });
 
-  it("turns a throwing tool into a failed result rather than propagating", async () => {
-    const registry = new ToolRegistry([
-      stub("boom", async () => { throw new Error("disk on fire"); }),
-    ]);
+  it("turns a throwing tool into a failed result that carries what was thrown", async () => {
+    const thrown = new Error("disk on fire");
+    const registry = new ToolRegistry([stub("boom", async () => { throw thrown; })]);
     const result = await registry.run({ id: "toolu_3", name: "boom", input: {} });
     assert.equal(result.ok, false);
     assert.match(result.ok ? "" : result.error, /Tool 'boom' failed: disk on fire/);
+    assert.equal(result.thrown, thrown);
+  });
+
+  it("marks nothing as thrown when a tool returns its failure, or is unknown", async () => {
+    const registry = new ToolRegistry([
+      stub("refuses", async () => ({ ok: false, error: "no such node" })),
+    ]);
+    const refused = await registry.run({ id: "toolu_4", name: "refuses", input: {} });
+    const unknown = await registry.run({ id: "toolu_5", name: "missing", input: {} });
+    assert.equal(refused.ok, false);
+    assert.equal(unknown.ok, false);
+    assert.equal("thrown" in refused, false);
+    assert.equal("thrown" in unknown, false);
   });
 
   it("preserves request order across a batch", async () => {
@@ -114,5 +126,14 @@ describe("ToolRegistry", () => {
       registry.run_all([{ id: "1", name: "counter", input: {} }], controller.signal),
       { name: "AbortError" });
     assert.equal(ran, 0);
+  });
+});
+
+describe("tool_failure_log_fields", () => {
+  it("names the tool and the round, and gives what was thrown as the error", () => {
+    const thrown = new Error("disk on fire");
+    assert.deepEqual(
+      tool_failure_log_fields({ tool: "update_section", round: 2, thrown }),
+      { tool: "update_section", round: 2, err: thrown });
   });
 });
