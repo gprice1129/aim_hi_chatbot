@@ -4,12 +4,12 @@ import * as assert from "node:assert/strict";
 import { BotFailure, bot_error_log_fields } from "#core/result.js";
 
 describe("bot_error_log_fields", () => {
-  it("describes an unavailable provider by what its call threw", () => {
+  it("describes an unavailable provider by what its call threw and how long it ran", () => {
     const thrown = new Error("upstream 503");
 
     assert.deepEqual(
-      bot_error_log_fields({ failure: BotFailure.UNAVAILABLE, cause: thrown }),
-      { failure: "unavailable", err: thrown });
+      bot_error_log_fields({ failure: BotFailure.UNAVAILABLE, cause: thrown, duration_ms: 30_000 }),
+      { failure: "unavailable", err: thrown, duration_ms: 30_000 });
   });
 
   it("describes an incomplete reply by why the model stopped", () => {
@@ -24,11 +24,11 @@ describe("bot_error_log_fields", () => {
       { failure: "tool_limit", rounds: 8 });
   });
 
-  it("describes a cancelled turn by what its call threw", () => {
+  it("describes a cancelled turn by what its call threw and how long it ran", () => {
     const thrown = new Error("upstream 503");
 
     assert.deepEqual(
-      bot_error_log_fields({ failure: BotFailure.CANCELLED, cause: thrown }),
-      { failure: "cancelled", err: thrown });
+      bot_error_log_fields({ failure: BotFailure.CANCELLED, cause: thrown, duration_ms: 1_200 }),
+      { failure: "cancelled", err: thrown, duration_ms: 1_200 });
   });
 });

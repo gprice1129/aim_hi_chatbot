@@ -25,7 +25,7 @@ import {
   type BotTrace
 } from "#core/trace.js";
 
-import type { Logger } from "common";
+import { stopwatch, type Logger } from "common";
 
 // How many rounds of tool execution one reply may take before the bot gives up.
 const DEFAULT_MAX_TOOL_ROUNDS = 8;
@@ -207,7 +207,8 @@ class Chatbot {
    * It returns only on a turn that stopped to reply or on the round cap.
    * A stream is honoured as ReplyStream describes.
    * Side Effect: network calls to the model; runs tools; mutates memory state;
-   * logs each model call's token usage and each tool call that was rejected
+   * logs each model call, with its token usage, why it stopped and how long it
+   * took, and each tool call that was rejected
    * Public
    */
   public async gen_reply(opts: ModelOpts): Promise<BotReply> {
@@ -226,15 +227,21 @@ class Chatbot {
 
     for (let round = 0; ; round++) {
       let msg: ModelMessage;
+      const elapsed_ms = stopwatch();
       try {
         msg = await this.gen_message(call_opts);
       } catch (err) {
         // An abort surfaces as a failed provider call, but it was the host's choice.
         const failure = abort_signal?.aborted ? BotFailure.CANCELLED : BotFailure.UNAVAILABLE;
-        return { ok: false, error: { failure, cause: err } };
+        return { ok: false, error: { failure, cause: err, duration_ms: elapsed_ms() } };
       }
       note_model_call(trace, msg);
-      this._logger.info("model usage", { usage: msg.usage });
+      this._logger.info("model call metrics", {
+        usage: msg.usage,
+        round,
+        stop_reason: msg.stop_reason,
+        duration_ms: elapsed_ms(),
+      });
 
       if (null === registry || !this._model.wants_tools(msg)) {
         const content = this.extract_content(msg);
@@ -250,12 +257,14 @@ class Chatbot {
 
       stream?.on_event({ type: "tool_calls", calls: calls.map(_summary) });
       let results;
+      const tools_elapsed_ms = stopwatch();
       try {
         results = await registry.run_all(calls, abort_signal);
       } catch (err) {
         // Same as a cancelled provider call: the host asked to stop.
         if (abort_signal?.aborted) {
-          return { ok: false, error: { failure: BotFailure.CANCELLED, cause: err } };
+          const duration_ms = tools_elapsed_ms();
+          return { ok: false, error: { failure: BotFailure.CANCELLED, cause: err, duration_ms } };
         }
         throw err;
       }

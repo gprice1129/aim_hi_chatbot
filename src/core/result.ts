@@ -26,10 +26,12 @@ enum BotFailure {
   CANCELLED   = "cancelled",   // the host aborted the reply, e.g. its client disconnected
 }
 
-// The provider call threw. Carries what it threw.
+// The provider call threw. Carries what it threw, and how long the call had
+// run when it did.
 interface ProviderUnavailable {
   failure: BotFailure.UNAVAILABLE;
   cause: unknown;
+  duration_ms: number;
 }
 
 // The model stopped without a usable reply. Carries why it stopped.
@@ -45,11 +47,16 @@ interface ToolLimitReached {
   rounds: number;
 }
 
+// TODO:[result] carry how long the whole turn had run when the host aborted
+// it. duration_ms is only the stopped call's, and a host cannot tell from it
+// whether that call was to the model or to the tools.
 // The host aborted the reply. Carries what the stopped call threw, which is a
-// provider failure when one came after the abort.
+// provider failure when one came after the abort, and how long that call, to
+// the model or to its tools, had run.
 interface ReplyCancelled {
   failure: BotFailure.CANCELLED;
   cause: unknown;
+  duration_ms: number;
 }
 
 // Why a bot turn failed. Checking `failure` tells a host which of the four it
@@ -72,7 +79,7 @@ function bot_error_log_fields(error: BotError): LogFields {
   switch (error.failure) {
     case BotFailure.UNAVAILABLE:
     case BotFailure.CANCELLED:
-      return { failure: error.failure, err: error.cause };
+      return { failure: error.failure, err: error.cause, duration_ms: error.duration_ms };
     case BotFailure.INCOMPLETE:
       return { failure: error.failure, stop_reason: error.stop_reason };
     case BotFailure.TOOL_LIMIT:

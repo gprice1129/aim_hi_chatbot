@@ -184,7 +184,7 @@ describe("Chatbot tool loop", () => {
 
     await bot.gen_reply({});
 
-    assert.deepEqual(events.map((event) => event.message), ["model usage"]);
+    assert.deepEqual(events.map((event) => event.message), ["model call metrics"]);
   });
 
   it("hands its host a tool that threw, with what it threw, logs nothing of it, and carries on to a reply", async () => {
@@ -204,7 +204,7 @@ describe("Chatbot tool loop", () => {
     assert.deepEqual(reply, { ok: true, value: ["Done."] });
     assert.deepEqual(bot.tool_failures(), [{ tool: "boom", round: 0, thrown }]);
     assert.equal(bot.tool_failures()[0].thrown, thrown);
-    assert.deepEqual(events.map((event) => event.message), ["model usage", "model usage"]);
+    assert.deepEqual(events.map((event) => event.message), ["model call metrics", "model call metrics"]);
   });
 
   it("has no tool failures before a reply, nor after one whose tools all ran", async () => {
@@ -259,7 +259,7 @@ describe("Chatbot tool loop", () => {
     assert.deepEqual(bot.tool_failures(), []);
   });
 
-  it("reports token usage once for each model call", async () => {
+  it("reports each model call once, with its usage, its round, why it stopped and how long it took", async () => {
     const { logger, events } = recording_logger();
     const model = new MockModel({
       replies: [{ calls: [{ name: "kg_search", input: { q: "transcription" } }] }, "Done."],
@@ -269,8 +269,14 @@ describe("Chatbot tool loop", () => {
     await bot.gen_reply({});
 
     assert.deepEqual(
-      events.map((event) => [event.level, event.message, Object.keys(event.fields)]),
-      [[LogLevel.INFO, "model usage", ["usage"]], [LogLevel.INFO, "model usage", ["usage"]]]);
+      events.map((event) => [event.level, event.message]),
+      [[LogLevel.INFO, "model call metrics"], [LogLevel.INFO, "model call metrics"]]);
+    const [first, second] = events.map((event) => event.fields);
+    assert.deepEqual(Object.keys(first), ["usage", "round", "stop_reason", "duration_ms"]);
+    assert.deepEqual(
+      [first.round, first.stop_reason, second.round, second.stop_reason],
+      [0, "tool_use", 1, "end_turn"]);
+    assert.ok(Number.isInteger(first.duration_ms) && Number(first.duration_ms) >= 0);
   });
 
   it("leaves a bot with no tools exactly as it was", async () => {
@@ -345,6 +351,7 @@ describe("Chatbot tool loop", () => {
 
     assert.ok(!reply.ok && BotFailure.UNAVAILABLE === reply.error.failure);
     assert.equal(reply.error.cause, thrown);
+    assert.ok(Number.isInteger(reply.error.duration_ms) && reply.error.duration_ms >= 0);
   });
 
   it("streams text and announces each tool round before running it", async () => {
@@ -424,7 +431,8 @@ describe("Chatbot tool loop", () => {
     controller.abort();
 
     const reply = await pending;
-    assert.equal(reply.ok ? null : reply.error.failure, BotFailure.CANCELLED);
+    assert.ok(!reply.ok && BotFailure.CANCELLED === reply.error.failure);
+    assert.ok(Number.isInteger(reply.error.duration_ms) && reply.error.duration_ms >= 0);
     assert.deepEqual(bot.tool_rounds(), []);
 
     // The cancelled round left no half-finished tool exchange behind: the next
